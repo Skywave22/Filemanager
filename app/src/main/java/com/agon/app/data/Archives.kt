@@ -109,7 +109,36 @@ class ArchiveEngine(private val scratch: File, private val modern: Boolean) {
         work.start()
         var comment=""
         walk(parts, password, work, { comment=it }) { entry, _ -> result.add(entry) }
+        // A wrong password on an encrypted 7z still yields entry names, but every entry
+        // carries the AES coder. Reading a few bytes proves the key: a bad key throws
+        // CorruptedInputException at read time. Without this check a wrong password
+        // would look like a valid, empty archive.
+        if (password.isNotEmpty() && source.extension.equals("7z", true) && result.any { it.locked }) {
+            verifySevenPassword(source, password)
+        }
         return Book(parts.first(), parts, catalog(result), password, writable, comment)
+    }
+
+    /** Read a few bytes of the first encrypted entry to prove the password is right. */
+    private fun verifySevenPassword(file: File, password: String) {
+        file.inputStream().use { input ->
+            val builder = SevenZFile.builder().setSeekableByteChannel(input.channel).setMaxMemoryLimitKiB(65536)
+            builder.setPassword(password.toCharArray())
+            builder.get().use { archive ->
+                while (true) {
+                    val e = archive.nextEntry ?: return
+                    val encrypted = e.contentMethods?.any { it.method == SevenZMethod.AES256SHA256 } == true
+                    if (e.isDirectory || !encrypted) continue
+                    val probe = ByteArray(1)
+                    try {
+                        archive.read(probe)
+                    } catch (failure: IOException) {
+                        throw NeedsPassword("Incorrect password. Please try again.")
+                    }
+                    return
+                }
+            }
+        }
     }
 
     // Text and image previews don't need a persistent decrypted file.

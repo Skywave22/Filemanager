@@ -10,6 +10,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.*
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -57,6 +59,7 @@ import com.agon.app.ui.theme.Ink
 import com.agon.app.ui.theme.Lime
 import com.agon.app.viewmodel.*
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -105,6 +108,12 @@ fun VideoPlayer(vm:ValeModel, queue:VideoQueue, modifier:Modifier=Modifier) {
     var touch by remember {mutableIntStateOf(0)}
     var alternateIndex by remember {mutableIntStateOf(-1)}
     var prepared by remember {mutableStateOf(false)}
+    // Gesture HUD: which axis is being dragged and by how much.
+    var gesturing by remember {mutableStateOf(0) }   // 0 none, 1 volume, 2 seek
+    var gestureValue by remember {mutableFloatStateOf(0f) }
+    var seekPreview by remember {mutableLongStateOf(-1L) }
+    var autoHide by remember {mutableStateOf(true) }
+    var showQuality by remember {mutableIntStateOf(0) }
     val engine=remember(queue) {
         runCatching {
             ExoPlayer.Builder(context,DefaultRenderersFactory(context).setEnableDecoderFallback(true))
@@ -124,6 +133,14 @@ fun VideoPlayer(vm:ValeModel, queue:VideoQueue, modifier:Modifier=Modifier) {
         position=to.coerceIn(0L,duration)
         if(alternate!=null) {if(prepared) runCatching {alternate.seekTo(position.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())}}
         else engine?.seekTo(position)
+        touch++
+    }
+    fun applyVolume(value: Float) {
+        val v = value.coerceIn(0f, 1f)
+        queue.volume = v
+        if (v > 0f && muted) muted = false
+        queue.muted = v == 0f
+        if (alternate != null && prepared) alternate.setVolume(v, v) else engine?.volume = v
         touch++
     }
     fun switch(index:Int) {
@@ -250,7 +267,7 @@ fun VideoPlayer(vm:ValeModel, queue:VideoQueue, modifier:Modifier=Modifier) {
         if(engine==null) {fallback();return@LaunchedEffect}
         try {
             engine.setMediaItem(MediaItem.fromUri(video.uri),queue.position)
-            engine.volume=if(muted) 0f else 1f
+            engine.volume=if(muted) 0f else queue.volume
             engine.repeatMode=if(loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             engine.setPlaybackSpeed(speed)
             engine.prepare();engine.playWhenReady=queue.autoplay && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
@@ -303,9 +320,63 @@ fun VideoPlayer(vm:ValeModel, queue:VideoQueue, modifier:Modifier=Modifier) {
         }
         val controlsHeight=minOf(maxHeight*.50f,310.dp)
         val frame=if (immersive) Modifier.fillMaxSize() else Modifier.fillMaxSize().padding(bottom=controlsHeight).align(Alignment.TopCenter)
-        Box(frame.pointerInput(video,seekable,duration) {
-            detectTapGestures(onTap={if(audio) toggle() else controls=!controls;touch++},onDoubleTap={point-> jump(position+if(point.x<size.width/2) -10000L else 10000L);controls=true})
-        },contentAlignment=Alignment.Center) {
+        Box(frame
+            // Dual-axis gesture surface: vertical swipes change volume, horizontal
+            // swipes scrub, taps toggle the chrome, double-taps skip 10 s per side.
+            // Each gesture locks to one axis so a sloppy diagonal never does both.
+            .pointerInput(video,seekable,duration) {
+                var locked=0            // 0 undecided, 1 volume, 2 seek
+                var startY=0f
+                var startX=0f
+                var baseVolume=0f
+                var baseSeek=0L
+                val threshold=24.dp.toPx()
+                detectDragGestures(
+                    onDragStart={ offset ->
+                        locked=0; startY=offset.y; startX=offset.x
+                        baseVolume=if(muted) 0f else queue.volume
+                        baseSeek=scrubbing ?: position
+                    },
+                    onDrag={ change, dragAmount ->
+                        if (error!=null) return@detectDragGestures
+                        if (locked==0 && (kotlin.math.abs(dragAmount.y)>0f || kotlin.math.abs(dragAmount.x)>0f)) {
+                            val dy=change.position.y-startY
+                            val dx=change.position.x-startX
+                            if (kotlin.math.abs(dy)>threshold || kotlin.math.abs(dx)>threshold) {
+                                locked=if (kotlin.math.abs(dy)>=kotlin.math.abs(dx)) 1 else 2
+                                gesturing=locked
+                                controls=true;touch++
+                            }
+                        }
+                        when (locked) {
+                            1 -> {
+                                // Full height of the surface maps to the whole 0..1 range.
+                                val delta=(change.position.y-startY)/size.height.toFloat()
+                                gestureValue=(baseVolume-delta).coerceIn(0f,1f)
+                                applyVolume(gestureValue)
+                            }
+                            2 -> {
+                                if (!seekable || duration<=0) return@detectDragGestures
+                                val delta=(change.position.x-startX)/size.width.toFloat()
+                                val target=(baseSeek+(delta*duration).toLong()).coerceIn(0L,duration)
+                                seekPreview=target
+                            }
+                        }
+                        change.consume()
+                    },
+                    onDragEnd={
+                        if (locked==2 && seekPreview>=0) jump(seekPreview)
+                        locked=0;gesturing=0;seekPreview=-1L
+                    },
+                    onDragCancel={ locked=0;gesturing=0;seekPreview=-1L }
+                )
+            }
+            .pointerInput(video) {
+                detectTapGestures(
+                    onTap={if(audio) toggle() else controls=!controls;touch++},
+                    onDoubleTap={point-> jump((scrubbing ?: position)+if(point.x<size.width/2) -10000L else 10000L);controls=true}
+                )
+            },contentAlignment=Alignment.Center) {
             if (audio && error==null) AudioCover(album?.first,Modifier.padding(top=if(immersive) 48.dp else 68.dp,bottom=if(immersive) 120.dp else 12.dp).size(265.dp))
             else if(!audio) VideoFrame(engine,alternate,ratio,playing,Modifier.fillMaxSize())
             if (caption.isNotBlank()) Text(caption,Modifier.align(Alignment.BottomCenter).padding(start=30.dp,end=30.dp,bottom=if(immersive && controls) 122.dp else 18.dp)
@@ -315,6 +386,23 @@ fun VideoPlayer(vm:ValeModel, queue:VideoQueue, modifier:Modifier=Modifier) {
                 Row { TextButton({vm.play(queue.clips,queue.index)}) { Text("Retry",color=Lime) }
                     TextButton({vm.shareMovies(listOf(video),true)}) {Text("Open with",color=Lime)} }
             } else if(waiting) CircularProgressIndicator(Modifier.size(32.dp),color=Lime,strokeWidth=3.dp)
+            // Gesture HUD — appears only while a swipe is active.
+            if (gesturing==1) {
+                Row(Modifier.align(Alignment.Center).clip(RoundedCornerShape(14.dp)).background(Color.Black.copy(.62f)).padding(horizontal=16.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Icon(if(muted || gestureValue==0f) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,null,Modifier.size(20.dp),Color.White)
+                    Spacer(Modifier.width(10.dp))
+                    Box(Modifier.width(120.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(.28f))) {
+                        Box(Modifier.fillMaxHeight().fillMaxWidth(gestureValue).background(Lime))
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text("${(gestureValue*100).toInt()}%",style=fonts.labelSmall,color=Color.White)
+                }
+            } else if (gesturing==2 && seekPreview>=0) {
+                Column(Modifier.align(Alignment.Center).clip(RoundedCornerShape(14.dp)).background(Color.Black.copy(.62f)).padding(horizontal=18.dp,vertical=12.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                    Text(playTime(seekPreview),style=fonts.headlineSmall,color=Color.White)
+                    Text("of ${playTime(duration)}",style=fonts.labelSmall,color=quiet)
+                }
+            }
         }
         AnimatedVisibility(visible=!immersive || controls || !playing,enter=fadeIn(),exit=fadeOut(),modifier=Modifier.align(Alignment.TopCenter)) {
             Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Black.copy(.80f),Color.Transparent))).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top+WindowInsetsSides.Horizontal)).padding(horizontal=6.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically) {
@@ -336,21 +424,29 @@ fun VideoPlayer(vm:ValeModel, queue:VideoQueue, modifier:Modifier=Modifier) {
                 }
                 if(immersive) Spacer(Modifier.height(18.dp))
                 val current=scrubbing ?: position
-                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                    Text(playTime(current),style=fonts.labelSmall,color=Color.White)
+                Column(Modifier.fillMaxWidth()) {
                     Slider(value=if(duration>0) (current.toFloat()/duration).coerceIn(0f,1f) else 0f,onValueChange={scrubbing=(it*duration).toLong()},
-                        modifier=Modifier.weight(1f),enabled=seekable && duration>0 && error==null,onValueChangeFinished={scrubbing?.let(::jump);scrubbing=null},
-                        colors=SliderDefaults.colors(thumbColor=Lime,activeTrackColor=Lime,inactiveTrackColor=Color(0xFF414446)))
-                    Text(playTime(duration),style=fonts.labelSmall,color=quiet)
-                }
-                Row(Modifier.widthIn(max=420.dp).fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceEvenly) {
-                    IconButton({switch(queue.index-1)},enabled=queue.index>0) {Icon(Icons.Rounded.SkipPrevious,"Previous track",tint=if(queue.index>0) Color.White else Color.DarkGray)}
-                    IconButton({jump(position-10000)},enabled=seekable) {Icon(Icons.Rounded.Replay10,"Back 10 seconds",Modifier.size(30.dp),tint=if(seekable) Color.White else Color.DarkGray)}
-                    FilledIconButton(::toggle,Modifier.size(if(immersive) 51.dp else 62.dp),enabled=error==null,colors=IconButtonDefaults.filledIconButtonColors(containerColor=Lime,contentColor=Ink)) {
-                        Icon(if(ended) Icons.Rounded.Replay else if(playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,if(playing) "Pause" else "Play",Modifier.size(36.dp))
+                        modifier=Modifier.fillMaxWidth().height(26.dp),enabled=seekable && duration>0 && error==null,onValueChangeFinished={scrubbing?.let(::jump);scrubbing=null},
+                        colors=SliderDefaults.colors(thumbColor=Lime,activeTrackColor=Lime,inactiveTrackColor=Color.White.copy(.22f)))
+                    Row(Modifier.fillMaxWidth().padding(top=1.dp),verticalAlignment=Alignment.CenterVertically) {
+                        Text(playTime(current),style=fonts.labelSmall,color=Color.White)
+                        Spacer(Modifier.weight(1f))
+                        Text(playTime(duration),style=fonts.labelSmall,color=quiet)
                     }
-                    IconButton({jump(position+10000)},enabled=seekable) {Icon(Icons.Rounded.Forward10,"Forward 10 seconds",Modifier.size(30.dp),tint=if(seekable) Color.White else Color.DarkGray)}
-                    IconButton({switch(queue.index+1)},enabled=queue.index<queue.clips.lastIndex) {Icon(Icons.Rounded.SkipNext,"Next track",tint=if(queue.index<queue.clips.lastIndex) Color.White else Color.DarkGray)}
+                }
+                // Floating glass transport capsule. Sits on its own plane above the
+                // gradient so it reads as a control surface, not part of the scrim.
+                Row(Modifier.widthIn(max=430.dp).fillMaxWidth().clip(RoundedCornerShape(30.dp))
+                        .background(Color.White.copy(.10f)).border(1.dp,Color.White.copy(.14f),RoundedCornerShape(30.dp))
+                        .padding(horizontal=8.dp,vertical=3.dp),
+                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceEvenly) {
+                    IconButton({switch(queue.index-1)},enabled=queue.index>0) {Icon(Icons.Rounded.SkipPrevious,"Previous track",tint=if(queue.index>0) Color.White else Color.White.copy(.24f))}
+                    IconButton({jump(position-10000)},enabled=seekable) {Icon(Icons.Rounded.Replay10,"Back 10 seconds",Modifier.size(29.dp),tint=if(seekable) Color.White else Color.White.copy(.24f))}
+                    FilledIconButton(::toggle,Modifier.size(if(immersive) 52.dp else 60.dp),enabled=error==null,colors=IconButtonDefaults.filledIconButtonColors(containerColor=Lime,contentColor=Ink)) {
+                        Icon(if(ended) Icons.Rounded.Replay else if(playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,if(playing) "Pause" else "Play",Modifier.size(34.dp))
+                    }
+                    IconButton({jump(position+10000)},enabled=seekable) {Icon(Icons.Rounded.Forward10,"Forward 10 seconds",Modifier.size(29.dp),tint=if(seekable) Color.White else Color.White.copy(.24f))}
+                    IconButton({switch(queue.index+1)},enabled=queue.index<queue.clips.lastIndex) {Icon(Icons.Rounded.SkipNext,"Next track",tint=if(queue.index<queue.clips.lastIndex) Color.White else Color.White.copy(.24f))}
                 }
                 if(!immersive) Spacer(Modifier.height(14.dp))
                 Row(Modifier.widthIn(max=460.dp).fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
@@ -365,8 +461,9 @@ fun VideoPlayer(vm:ValeModel, queue:VideoQueue, modifier:Modifier=Modifier) {
                         if(alternate!=null && prepared) alternate.isLooping=loop else engine?.repeatMode=if(loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
                         touch++
                     }
-                    if(tracks.containsType(C.TRACK_TYPE_TEXT) || tracks.groups.count {it.type==C.TRACK_TYPE_AUDIO}>1)
-                        Tool(Icons.Outlined.Subtitles,"Subtitles and audio",Color.White) {menu=2}
+                    if(tracks.containsType(C.TRACK_TYPE_TEXT)) Tool(Icons.Outlined.Subtitles,"Subtitles",Color.White) {menu=2}
+                    if(tracks.containsType(C.TRACK_TYPE_VIDEO) || tracks.groups.count {it.type==C.TRACK_TYPE_AUDIO}>0)
+                        Tool(Icons.Outlined.HighQuality,"Quality and audio track",Color.White) {menu=4}
                     if(queue.clips.size>1) Tool(Icons.Rounded.QueueMusic,"Play queue",Color.White) {menu=3}
                     if(!audio) Tool(if(queue.fullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,"Toggle fullscreen",Color.White) {
                         queue.fullscreen=!queue.fullscreen
@@ -376,13 +473,55 @@ fun VideoPlayer(vm:ValeModel, queue:VideoQueue, modifier:Modifier=Modifier) {
             }
         }
     }
-    if (menu!=0) AlertDialog(onDismissRequest={menu=0},title={Text(when (menu) {1->"Playback speed";2->"Audio & subtitles";else->"Play queue"})},text={
+    if (menu!=0) AlertDialog(onDismissRequest={menu=0},title={Text(when (menu) {1->"Playback speed";2->"Subtitles";3->"Play queue";else->"Quality & audio"})},text={
         if(menu==3) androidx.compose.foundation.lazy.LazyColumn {
             items(queue.clips.size) { i ->
                 Text(queue.clips[i].node.name,Modifier.fillMaxWidth().clickable {if(i!=queue.index) switch(i);menu=0}.padding(vertical=13.dp),
                     color=if(i==queue.index) colors.primary else colors.onSurface,maxLines=2,overflow=TextOverflow.Ellipsis)
             }
         } else Column(Modifier.verticalScroll(rememberScrollState())) {
+            if(menu==4 && engine!=null) {
+                // Video quality = pick the rendition; media3 exposes them as track groups.
+                val videoGroups=tracks.groups.filter {it.type==C.TRACK_TYPE_VIDEO}
+                if (videoGroups.size>1) {
+                    Text("Quality",Modifier.padding(top=4.dp),style=fonts.titleSmall,color=colors.onSurfaceVariant)
+                    videoGroups.sortedByDescending { it.getTrackFormat(0).height }.forEach { group ->
+                        val fmt=group.getTrackFormat(0)
+                        val label=fmt.height.takeIf {it>0}?.let { "${it}p" } ?: fmt.label ?: "Video"
+                        val selected=group.isTrackSelected(0)
+                        Row(Modifier.fillMaxWidth().clickable {
+                            engine.trackSelectionParameters=engine.trackSelectionParameters.buildUpon()
+                                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup,0)).build();menu=0
+                        }.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically) {
+                            Text(label,Modifier.weight(1f),style=fonts.titleMedium,color=if(selected) colors.primary else colors.onSurface)
+                            if(fmt.bitrate>0) Text("${(fmt.bitrate/1_000_000.0).roundToInt()} Mbps",style=fonts.bodySmall,color=colors.onSurfaceVariant)
+                            if(selected) Icon(Icons.Outlined.Check,null,Modifier.size(18.dp),colors.primary)
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
+                val audioGroups=tracks.groups.filter {it.type==C.TRACK_TYPE_AUDIO}
+                if (audioGroups.isNotEmpty()) {
+                    Text("Audio track",Modifier.padding(top=8.dp),style=fonts.titleSmall,color=colors.onSurfaceVariant)
+                    audioGroups.forEach { group ->
+                        for (i in 0 until group.length) if (group.isTrackSupported(i)) {
+                            val fmt=group.getTrackFormat(i)
+                            val name=listOfNotNull(fmt.label,fmt.language?.uppercase(),fmt.channelCount.takeIf {it>0}?.let {"$it ch"}).joinToString("  ·  ").ifBlank { "Track ${i+1}" }
+                            val selected=group.isTrackSelected(i)
+                            Row(Modifier.fillMaxWidth().clickable {
+                                engine.trackSelectionParameters=engine.trackSelectionParameters.buildUpon()
+                                    .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup,i)).build();menu=0
+                            }.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically) {
+                                Text(name,Modifier.weight(1f),style=fonts.titleMedium,color=if(selected) colors.primary else colors.onSurface)
+                                if(selected) Icon(Icons.Outlined.Check,null,Modifier.size(18.dp),colors.primary)
+                            }
+                        }
+                    }
+                }
+                if (engine.trackSelectionParameters.overrides.isNotEmpty()) {
+                    TextButton({engine.trackSelectionParameters=engine.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_VIDEO).clearOverridesOfType(C.TRACK_TYPE_AUDIO).build();menu=0}) {Text("Automatic")}
+                }
+            }
             if(menu==1) listOf(.5f,.75f,1f,1.25f,1.5f,1.75f,2f).forEach { value ->
                 Text(if(value==1f) "Normal" else "$value×",Modifier.fillMaxWidth().clickable {
                     speed=value;queue.speed=value;engine?.setPlaybackSpeed(value);menu=0

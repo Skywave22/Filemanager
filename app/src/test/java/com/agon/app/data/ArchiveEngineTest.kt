@@ -47,6 +47,29 @@ class ArchiveEngineTest {
     @Test fun protectedSplitZip() = roundTrip(Pack.Zip)
     @Test fun protectedSplitSevenZip() = roundTrip(Pack.Seven)
 
+    /**
+     * The security claim users rely on: an encrypted 7z must not leak file names or
+     * content. commons-compress writes AES-256 with an encrypted header, so the raw
+     * bytes must contain neither the entry name nor the payload.
+     */
+    @Test fun encryptedSevenZipHidesNamesAndContents() {
+        val input = temp.newFolder("secret-src")
+        File(input, "payroll.csv").writeText("salary,5000")
+        val target = File(temp.root, "locked.7z")
+        engine.write(listOf(input), target, PackJob("locked", Pack.Seven, 1, "Correct-Horse-7z", 0), Work())
+        val raw = String(target.readBytes(), Charsets.ISO_8859_1)
+        assertFalse("entry name leaked", raw.contains("payroll.csv"))
+        assertFalse("payload leaked", raw.contains("salary"))
+        // Wrong password must fail rather than return garbage.
+        assertThrows(IOException::class.java) {
+            engine.inspect(target, "wrong-password", true, Work())
+        }
+        // Correct password opens it.
+        val book = engine.inspect(target, "Correct-Horse-7z", true, Work())
+        assertTrue(book.locked)
+        assertEquals(listOf("payroll.csv"), book.files.map { it.name })
+    }
+
     @Test fun validationAndDirectoryBoundary() {
         listOf("../outside", "a/../b", "C:/absolute", "/absolute", "..\\outside", "x\u0000y").forEach { value ->
             assertThrows(IOException::class.java) { safeEntry(value) }

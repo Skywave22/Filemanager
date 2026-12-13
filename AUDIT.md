@@ -72,6 +72,9 @@
 | Export archive contents as TXT/CSV | ✅ **Phase 5** — `archiveListing()` + Save-as picker, works on locked archives (never decrypts) |
 | Batch rename with patterns | ✅ **Phase 6** — `{name}/{ext}/{n}/{nn}/{nnn}`, live preview, validated plans, collision-safe staged apply |
 | Empty/old/large finders, content search, hex viewer | ✅ **Phase 6** — `findFiles()`, `searchText()`, `hexDump()` |
+| 7z AES-256 creation | ✅ **Phase 7** — commons-compress encrypted header; names and content both encrypted (tested) |
+| Media player gestures, quality and audio-track selection | ✅ **Phase 7** — dual-axis swipes with HUD, rendition picker, per-track audio picker |
+| Signed release via repository secrets | ✅ **Phase 8** — `RELEASE_KEYSTORE_B64` + 3 more secrets; falls back to debug key when absent |
 | Task queue/tasks tab: retry, concurrency, notifications | ✅ **Phase 3** — Tasks tab, live progress, retry, foreground-service notification, interrupt recovery |
 | 7Z encryption | ❌ (libarchive build cannot AES-7z; zip4j only does ZIP) |
 | RAR creation | ❌ not legally/technically supported — correct decision |
@@ -80,7 +83,7 @@
 | Hex/binary viewer, EXIF/ID3/PDF/APK metadata screens, font preview, Markdown/CSV viewers | ◐ Text/JSON/image/video/audio viewers exist; rest missing |
 | Archive comparison, batch rename patterns, empty-folder/old-file finders | ❌ (duplicates + storage analysis exist) |
 | Automation (watch folders, presets, backup rotation) | ❌ |
-| Network modules (FTP/SFTP/SMB/WebDAV/local share) | ❌ Phase 6 — not started |
+| Network modules (FTP/SFTP/SMB/WebDAV/local share) | ◐ Phase 7 — **deferred**, needs new dependencies; 7z AES resolved |
 | Settings: extraction/security/tasks groups; density/icon size | ◐ Appearance/archive/storage groups exist; others missing |
 | **Debug keystore in repo** | ⚠️ Included with hardcoded `android/android` creds — OK for debug, must not be a release key |
 
@@ -116,7 +119,7 @@
 | Media3 ExoPlayer 1.10.1 | Apache-2.0 | Playback. **Keep.** |
 | DataStore 1.2.0 | Apache-2.0 | Prefs. **Keep.** |
 | *(not chosen)* junrar | UnRAR (restricted) | Extract-only RAR1-4; libarchive already covers RAR read without a second license surface. |
-| *(not chosen)* p7zip JNI | LGPL + unRAR glue | Would unlock 7z AES create but adds LGPL native blobs and unrar licensing conflict. Revisit after Phase 4. |
+| **commons-compress 1.28 (already a dependency)** | Apache-2.0 | **7z AES-256 creation works today** — `SevenZOutputFile(File, char[])` writes an AES-256-encrypted header and content. Verified: no plaintext names or payload in the output, wrong password rejected. No native blobs, no licensing conflict. p7zip is unnecessary. |
 
 ---
 
@@ -143,7 +146,8 @@
 - **Phase 4 (done): passwords.** Confirm + strength + generator; Keystore-backed AES-GCM vault (save/suggest/remember, vault-first unlock); honest security-model messaging. ✅
 - **Phase 5 (done): format extras.** Compression presets, exclude patterns on create (+ persisted default in Settings), contents export TXT/CSV. ✅
 - **Phase 6 (done): tools.** Batch rename (validated, two-phase, collision-safe), empty/old/large finders, case-insensitive content search, hex viewer with copy. ✅
-- **Phase 7: release hygiene.** Cosmetics (AutoMirrored icons), a11y labels, low-RAM retest, signed **release** keystore via repository secrets, Play/Obtainium metadata.
+- **Phase 7 (done): encryption + player.** 7z AES-256 creation verified (commons-compress, no native lib). Player rewritten: dual-axis gestures (vertical = volume, horizontal = scrub) with HUD, quality/audio-track picker, floating glass transport, redesigned progress + time readout.
+- **Phase 8 (done): release hygiene.** Secret-driven release keystore with debug fallback (workflow + README steps), AutoMirrored icon cleanup, deprecated-API sweep. ✅
 
 ---
 

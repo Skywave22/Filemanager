@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.*
@@ -90,7 +91,7 @@ fun VideosScreen(vm: ValeModel, page: Page.Local) {
             Row(Modifier.fillMaxWidth().padding(start=19.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically) {
                 Text("${clips.size} ${if(clips.size==1) "video" else "videos"}",Modifier.weight(1f),style=fonts.titleSmall,color=colors.onSurfaceVariant)
                 if (clips.isNotEmpty()) TextButton({vm.play(clips)}) {Icon(Icons.Rounded.PlayArrow,null);Text("Play all")}
-                Tool(Icons.Outlined.Sort,"Sort videos") {vm.panel=Panel.Choice("Sort videos",listOf("Newest first","Name","Largest first"),sort){sort=it}}
+                Tool(Icons.AutoMirrored.Outlined.Sort,"Sort videos") {vm.panel=Panel.Choice("Sort videos",listOf("Newest first","Name","Largest first"),sort){sort=it}}
                 Tool(if(grid) Icons.Outlined.ViewAgenda else Icons.Outlined.GridView,"Change video layout") {grid=!grid}
             }
         }

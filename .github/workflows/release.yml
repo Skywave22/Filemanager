@@ -66,17 +66,46 @@ jobs:
       - name: Assemble debug + release
         run: ./gradlew --no-daemon --stacktrace assembleDebug assembleRelease
 
+      # Release signing uses your uploaded keystore when the repository secrets are set:
+      #   RELEASE_KEYSTORE_B64  base64 of the .jks file   (`base64 -w0 release.jks`)
+      #   RELEASE_KEYSTORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD
+      # Without them the build still succeeds and signs with the debug key, so forks
+      # and PRs keep working. The step prints which mode it used.
+      - name: Prepare release keystore
+        id: keys
+        run: |
+          if [ -n "${{ secrets.RELEASE_KEYSTORE_B64 }}" ]; then
+            echo "${{ secrets.RELEASE_KEYSTORE_B64 }}" | base64 -d > release.jks
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+            echo "Using the repository release keystore."
+          else
+            echo "mode=debug" >> "$GITHUB_OUTPUT"
+            echo "::notice::No RELEASE_KEYSTORE_B64 secret set — signing with the debug key. Sideloading only."
+          fi
+
       - name: Sign & align release APK
         id: sign
+        env:
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
         run: |
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           REL=app/build/outputs/apk/release/app-release-unsigned.apk
           [ -f "$REL" ] || REL=app/build/outputs/apk/release/app-release.apk
           OUT="app/build/outputs/apk/release/${{ steps.ver.outputs.file }}-release.apk"
           "$BT/zipalign" -f -p 4 "$REL" app/build/outputs/apk/release/aligned.apk
-          "$BT/apksigner" sign --ks debug.keystore --ks-pass pass:android \
-            --key-pass pass:android --ks-key-alias androiddebugkey \
-            --out "$OUT" app/build/outputs/apk/release/aligned.apk
+          if [ "${{ steps.keys.outputs.mode }}" = "release" ]; then
+            "$BT/apksigner" sign --ks release.jks \
+              --ks-pass env:RELEASE_KEYSTORE_PASSWORD --key-pass env:RELEASE_KEY_PASSWORD \
+              --ks-key-alias "$RELEASE_KEY_ALIAS" \
+              --out "$OUT" app/build/outputs/apk/release/aligned.apk
+            rm -f release.jks
+          else
+            "$BT/apksigner" sign --ks debug.keystore --ks-pass pass:android \
+              --key-pass pass:android --ks-key-alias androiddebugkey \
+              --out "$OUT" app/build/outputs/apk/release/aligned.apk
+          fi
           "$BT/apksigner" verify --print-certs "$OUT"
           DBG="app/build/outputs/apk/debug/${{ steps.ver.outputs.file }}-debug.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "$DBG"

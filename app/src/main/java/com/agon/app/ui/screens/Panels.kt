@@ -13,6 +13,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.automirrored.outlined.NoteAdd
+import androidx.compose.material.icons.automirrored.outlined.Comment
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.*
@@ -444,7 +445,7 @@ private fun ArchivePanel(vm:ValeModel,page:Page.Contents) {
     }
     HorizontalDivider(color=colors.outlineVariant)
     if (b.editable) ActionRow(Icons.Outlined.AddCircleOutline,"Add files or folders") {vm.choose(Purpose.Add,archive=page)}
-    if (b.editable && b.zip) ActionRow(Icons.Outlined.Comment, if(b.comment.isEmpty()) "Add ZIP comment" else "Edit ZIP comment") {vm.panel=Panel.Comment(page)}
+    if (b.editable && b.zip) ActionRow(Icons.AutoMirrored.Outlined.Comment, if(b.comment.isEmpty()) "Add ZIP comment" else "Edit ZIP comment") {vm.panel=Panel.Comment(page)}
     if (b.locked) ActionRow(Icons.Outlined.Password,"Verify password") {vm.verify(b,"",true)}
     if(b.nodes.isNotEmpty()) {
         ActionRow(Icons.Outlined.Unarchive,"Extract here","Unpack without an extra folder") {vm.extractHere(b,page.place)}
@@ -680,7 +681,7 @@ private fun PackPanel(vm:ValeModel,p:Panel.PackFiles) {
         }
         if(format==Pack.Zip) {
             if(showComment) ZipCommentField(comment) {comment=it}
-            else TextButton({showComment=true}) { Icon(Icons.Outlined.Comment,null,Modifier.size(18.dp));Spacer(Modifier.width(8.dp));Text("Add ZIP comment") }
+            else TextButton({showComment=true}) { Icon(Icons.AutoMirrored.Outlined.Comment,null,Modifier.size(18.dp));Spacer(Modifier.width(8.dp));Text("Add ZIP comment") }
         }
         Spacer(Modifier.height(12.dp));Destination(vm,dest,place) {dir,device -> dest=dir;place=device}
         Spacer(Modifier.height(20.dp));SolidButton(when {separate->"Create ${p.sources.size} archives";p.from!=null->"Convert and save";else->"Create archive"},Modifier.fillMaxWidth(),mark=Mark.Compress,enabled=valid) {

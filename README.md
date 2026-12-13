@@ -33,7 +33,7 @@ Install: download the APK on Android, open it, allow *Install unknown apps*.
 - **Export a contents list** to CSV or TXT — works on locked archives without decrypting
 - Optional delete-archive-after-extract (only on a fully clean extraction)
 - Add, remove, rename, replace, move entries inside ZIP/7Z/TAR
-- **AES-256** password-protected ZIPs; password extraction for ZIP/7Z and libarchive formats
+- **AES-256** password-protected ZIPs **and 7Z** (header + content encrypted); password extraction for ZIP/7Z and libarchive formats
 - **Compression presets** (Fastest / Balanced / Smallest) plus fine-grained level control
 - Password **confirmation**, live **strength meter** (entropy estimate), and one-tap **secure generator**
 - **Password vault** — save/suggest passwords, unlocked by a key held in the Android Keystore; vault-first unlock
@@ -47,7 +47,7 @@ Install: download the APK on Android, open it, allow *Install unknown apps*.
 - Copy, move, rename, delete, batch select, batch compress/extract
 - Search with type, size, and age filters; Starred, Recent
 - **Tasks tab** — live progress, cancel, retry, and a foreground notification for long operations
-- Built-in editor for text files, image zoom viewer, audio/video player with queue + mini-player
+- Built-in editor for text files, image zoom viewer, and a **media player** with dual-axis gestures (swipe for volume or seek), quality and audio-track pickers, speed control, subtitles, play queue and a mini-player
 - **Batch rename** with patterns — `{name}_{nn}`, live preview, collision-safe
 - **Finders**: empty folders, files untouched for 2+ years, and files over 100 MB
 - **Content search** across text files, with line numbers
@@ -73,6 +73,31 @@ cd Filemanager
 ./gradlew testDebugUnitTest      # unit tests
 ```
 
+## Release signing
+
+Out of the box the release APK is signed with the debug key — fine for sideloading,
+**not** for Google Play. To sign with your own keystore, add four repository secrets
+(*Settings → Secrets and variables → Actions → New repository secret*):
+
+| Secret | Value |
+|---|---|
+| `RELEASE_KEYSTORE_B64` | `base64 -w0 release.jks` (Linux/macOS) or `[Convert]::ToBase64String([IO.File]::ReadAllBytes("release.jks"))` (Windows) |
+| `RELEASE_KEYSTORE_PASSWORD` | keystore password |
+| `RELEASE_KEY_ALIAS` | key alias |
+| `RELEASE_KEY_PASSWORD` | key password |
+
+Create a keystore first if you don't have one:
+
+```bash
+keytool -genkeypair -v -keystore release.jks -keyalg RSA -keysize 4096 \
+  -validity 10000 -alias zipvale
+```
+
+Once the secrets exist, the workflow signs with `release.jks` automatically, deletes
+the temporary keystore from the runner, and prints the certificate it used. **Back up
+`release.jks` and its passwords** — losing them means you can never update an installed
+app under the same identity.
+
 ## CI/CD
 
 `.github/workflows/release.yml` runs on every push to `main`, every `v*` tag, and manually:
@@ -80,7 +105,7 @@ cd Filemanager
 1. JDK 17 + Gradle cache
 2. Unit tests (informational)
 3. `assembleDebug` + `assembleRelease`
-4. zipalign + apksigner with the debug keystore (self-generated if absent)
+4. zipalign + apksigner — **your release keystore if configured**, otherwise the debug key
 5. **Upload to GitHub Packages** as `com.agon:zipvale:<version>.<run>`
 6. Upload APKs as workflow artifacts
 7. Publish a GitHub Release (auto-tagged `v1.0`)

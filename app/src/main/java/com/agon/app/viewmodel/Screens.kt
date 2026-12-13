@@ -25,6 +25,12 @@ class VideoQueue(val clips:List<VideoItem>, start:Int) {
     var speed=1f
     var muted=false
     var loop=false
+    /** Volume as a 0..1 fraction, so the vertical swipe gesture has something to persist. */
+    var volume by mutableStateOf(1f)
+    /** Remembered horizontal drag position while the user scrubs across the full width. */
+    var scrubbing by mutableStateOf(false)
+    /** Subtitles preference survives switching clips in the same session. */
+    var captions by mutableStateOf(true)
 }
 private val ids = AtomicLong()
 sealed class Page(val tab: Int = -1) {
