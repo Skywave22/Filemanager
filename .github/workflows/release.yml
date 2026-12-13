@@ -84,11 +84,9 @@ jobs:
           echo "debug=$DBG" >> "$GITHUB_OUTPUT"
 
       - name: Publish to GitHub Packages
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python3 - <<'PY'
-          import os, shutil, subprocess, urllib.request, urllib.error, xml.sax.saxutils
+          import os, shutil, urllib.request, urllib.error
 
           token   = os.environ["GITHUB_TOKEN"]
           repo    = os.environ["GITHUB_REPOSITORY"]
