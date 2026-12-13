@@ -341,6 +341,20 @@ class Library(private val context: Context) {
         val written = device.export(stage.listFiles().orEmpty().toList(), folder, work)
         if (name == null) folder else written.single()
     }
+
+    /** SAF extraction keeps existing documents: the export always writes unique names (KeepBoth). */
+    @JvmOverloads
+    fun extractOnDevice(
+        book: Book, selected: Set<String>, pass: String, folder: DeviceFolder, name: String?,
+        work: Work, options: ExtractOptions = ExtractOptions(conflict = Conflict.KeepBoth)
+    ): Pair<DeviceFolder, ExtractReport> = staging { stage ->
+        require(name == null || isValidName(name))
+        val destination = if (name == null) stage else File(stage, name).ensureDir()
+        val report = engine.unpack(book, selected, destination, pass, work, options)
+        val written = device.export(stage.listFiles().orEmpty().toList(), folder, work)
+        val result = if (name == null) folder else written.single()
+        result to report
+    }
     fun compress(files: List<File>, target: String, job: PackJob, work: Work): List<File> = staging(target) { stage ->
         require(isValidName(job.name)); val folder = dir(target)
         if (files.any { it.isDirectory && inside(stage.path, it.path) }) throw IOException("Save the archive outside the folders being compressed.")
@@ -396,6 +410,24 @@ class Library(private val context: Context) {
         work.tick()
         return@staging publish(results,dir(target))
     }
+
+    /** Batch extraction with a shared policy; each archive gets its own folder. */
+    fun unpackMany(
+        files: List<File>, target: String, password: String, work: Work, options: ExtractOptions
+    ): List<Pair<File, ExtractReport>> = staging(target) { stage ->
+        val read = hashSetOf<File>()
+        val results = mutableListOf<Pair<File, ExtractReport>>()
+        for (file in files) {
+            if (file in read) continue
+            val book = engine.inspect(file, password, false, work)
+            read.addAll(book.parts)
+            val output = stage.unique(cleanName(stem(book.source.name))).ensureDir()
+            results += output to engine.unpack(book, emptySet(), output, password, work, options)
+        }
+        work.tick()
+        val published = publish(results.map { it.first }, dir(target))
+        published.mapIndexed { i, folder -> folder to results[i].second }
+    }
     fun repack(book: Book, password:String, target:String, place:DeviceFolder?, job:PackJob,work:Work):File? = staging { stage ->
         val folder=File(stage,"unpacked").ensureDir()
         engine.unpack(book,emptySet(),folder,password,work)
@@ -404,14 +436,65 @@ class Library(private val context: Context) {
         if(place==null) compress(inputs,target,job,work).first()
         else {compressOnDevice(inputs,place,job,work); null}
     }
-    fun extract(book: Book, keys: Set<String>, password: String, target: String, name: String?, work: Work): File = staging(target) { stage ->
+    /**
+     * Extract into the library or onto shared storage with a full [ExtractOptions] policy.
+     *
+     * Output is assembled in a staging folder so cancellation cannot leave half-written
+     * trees at the destination. The journal removes only files this operation created.
+     */
+    @JvmOverloads
+    fun extract(
+        book: Book, keys: Set<String>, password: String, target: String, name: String?,
+        work: Work, options: ExtractOptions = ExtractOptions(conflict = Conflict.KeepBoth),
+        asked: (String) -> Boolean = { false }
+    ): Pair<File, ExtractReport> = staging(target) { stage ->
         val folder = dir(target)
         val extracted = File(stage, "extracted").ensureDir()
-        engine.unpack(book, keys, extracted, password, work)
+        val journal = ExtractJournal()
+        val report = try {
+            engine.unpack(book, keys, extracted, password, work, options, journal, asked)
+        } catch (e: Throwable) {
+            journal.rollback()
+            throw e
+        }
         work.tick()
-        if (name != null) { require(isValidName(name)); move(extracted, folder.unique(name)).also { notifyPhone(listOf(it)) } }
-        else { publish(extracted.listFiles().orEmpty().toList(), folder); folder }
+        val result = if (name != null) {
+            require(isValidName(name))
+            // An existing folder is merged into, never silently replaced.
+            val destination = File(folder, name)
+            if (destination.exists()) {
+                if (!destination.isDirectory) throw IOException("A file named $name already exists. Choose another folder name.")
+                publishInto(extracted, destination)
+                destination
+            } else move(extracted, destination).also { notifyPhone(listOf(it)) }
+        } else {
+            publish(extracted.listFiles().orEmpty().toList(), folder)
+            folder
+        }
+        val removed = if (options.deleteSource && report.skipped == 0) deleteArchiveQuietly(book) else false
+        result to report.copy(deletedArchive = removed)
     }
+
+    /** Merge staged files into an existing folder respecting the conflict policy already applied. */
+    private fun publishInto(stage: File, folder: File): List<File> {
+        val done = mutableListOf<File>()
+        stage.listFiles().orEmpty().forEach { from ->
+            val target = folder.unique(from.name)
+            if (!from.renameTo(target)) throw IOException("Could not save ${target.name}.")
+            done += target
+        }
+        notifyPhone(done)
+        return done
+    }
+
+    /** Remove the source archive after a successful extraction. Never throws: extraction already succeeded. */
+    private fun deleteArchiveQuietly(book: Book): Boolean = runCatching {
+        if (!local(book.source)) return@runCatching false
+        var removed = true
+        book.parts.forEach { part -> if (part.exists() && !part.delete()) removed = false }
+        if (removed) notifyPhone(book.parts)
+        removed
+    }.getOrDefault(false)
     fun preview(book: Book, node: Node, password: String, work: Work): Pair<File, ByteArray?> {
         val out = File(previews, UUID.randomUUID().toString())
         val file = out.checkedChild(node.path)

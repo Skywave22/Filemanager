@@ -195,6 +195,84 @@ class ArchiveEngineTest {
         assertArrayEquals(source.readBytes(),engine.readSmall(book,book.files.single(),"",Work()))
     }
 
+    @Test fun conflictPoliciesBehaveAsDocumented() {
+        val source=temp.newFile("policy.txt").apply {writeText("from archive");setLastModified(1_700_000_000_000L)}
+        val archive=File(temp.root,"policy.zip")
+        engine.write(listOf(source),archive,PackJob("policy",Pack.Zip,STORE),Work())
+        val book=engine.inspect(archive,"",true,Work())
+
+        fun dest(name: String): File = temp.newFolder(name).also { File(it,"policy.txt").writeText("existing") }
+
+        // Skip leaves the existing file untouched.
+        val skipDir=dest("skip")
+        var report=engine.unpack(book,emptySet(),skipDir,"",Work(),ExtractOptions(conflict=Conflict.Skip))
+        assertEquals("existing",File(skipDir,"policy.txt").readText())
+        assertEquals(1,report.skipped); assertEquals(0,report.written)
+
+        // Overwrite replaces it.
+        val overDir=dest("over")
+        report=engine.unpack(book,emptySet(),overDir,"",Work(),ExtractOptions(conflict=Conflict.Overwrite))
+        assertEquals("from archive",File(overDir,"policy.txt").readText())
+        assertEquals(1,report.replaced)
+
+        // KeepBoth writes a numbered copy and keeps the original.
+        val bothDir=dest("both")
+        report=engine.unpack(book,emptySet(),bothDir,"",Work(),ExtractOptions(conflict=Conflict.KeepBoth))
+        assertEquals("existing",File(bothDir,"policy.txt").readText())
+        assertEquals("from archive",File(bothDir,"policy (2).txt").readText())
+        assertEquals(1,report.keptBoth)
+
+        // NewerOnly skips because the destination file is newer than the entry.
+        val newerDir=dest("newer")
+        File(newerDir,"policy.txt").setLastModified(System.currentTimeMillis())
+        report=engine.unpack(book,emptySet(),newerDir,"",Work(),ExtractOptions(conflict=Conflict.NewerOnly))
+        assertEquals("existing",File(newerDir,"policy.txt").readText())
+        assertEquals(1,report.skipped)
+
+        // Ask receives the path and decides per entry.
+        val askDir=dest("ask")
+        var askedPath:String?=null
+        report=engine.unpack(book,emptySet(),askDir,"",Work(),ExtractOptions(conflict=Conflict.Ask),asked={ path->askedPath=path;true })
+        assertEquals("policy.txt",askedPath)
+        assertEquals("from archive",File(askDir,"policy.txt").readText())
+
+        // Flatten collapses nested folders into the destination.
+        val nested=temp.newFolder("flat-src"); File(nested,"deep").mkdir(); File(File(nested,"deep"),"in.txt").writeText("x")
+        val flatZip=File(temp.root,"flat.zip")
+        engine.write(listOf(nested),flatZip,PackJob("flat",Pack.Zip,STORE),Work())
+        val flatBook=engine.inspect(flatZip,"",true,Work())
+        val flatDir=temp.newFolder("flat-out")
+        engine.unpack(flatBook,emptySet(),flatDir,"",Work(),ExtractOptions(flatten=true))
+        assertTrue(File(flatDir,"in.txt").isFile)
+        assertTrue(!File(flatDir,"flat-src").exists())
+    }
+
+    @Test fun filtersMatchExtensionsAndWildcards() {
+        val options=ExtractOptions(extensions="jpg .png",pattern="photo-*")
+        assertTrue(options.accepts(Node("a/photo-1.jpg",false,1)))
+        assertTrue(options.accepts(Node("a/photo-2.png",false,1)))
+        assertFalse(options.accepts(Node("a/notes.txt",false,1)))
+        assertFalse(options.accepts(Node("a/photo-3.jpg",false,1).copy(path="a/other-3.jpg")))
+        assertTrue(options.accepts(Node("folder",true,-1)))
+        assertTrue(wildcard("*.log","app.log"))
+        assertTrue(wildcard("photo-2024*","Photo-2024-09.jpg"))
+        assertFalse(wildcard("*.log","app.txt"))
+        assertTrue(wildcard("*","anything"))
+        assertTrue(wildcard("a?c","abc"))
+    }
+
+    @Test fun journalRollbackRemovesOnlyRecordedFiles() {
+        val dir=temp.newFolder("journal")
+        val existing=File(dir,"keep.txt").apply {writeText("user data")}
+        val journal=ExtractJournal()
+        val partial=File(dir,"partial.bin").apply {writeText("half")}
+        journal.record(partial)
+        journal.rollback()
+        assertFalse(partial.exists())
+        assertTrue(existing.exists())
+        assertEquals("user data",existing.readText())
+    }
+
     @Test fun refusedWritePastSpaceBudget() {
         val meter = Work()
         assertThrows(IOException::class.java) { meter.start(1024, 512) }

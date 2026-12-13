@@ -70,6 +70,36 @@ fun SettingsScreen(vm: ValeModel) {
                 ActionRow(Icons.Outlined.Compress,"Compression level",levels[prefs.level],true) {vm.panel=Panel.Choice("Compression level",levelOrder.map {levels[it]},levelOrder.indexOf(prefs.level)) {vm.change(prefs.copy(level=levelOrder[it]))}}
                 ActionRow(Icons.Outlined.Apps,"App backups","Save installed APK files as ZIP archives",true) {vm.show(Page.Packages())}
             } }
+            item { SubHead("Extraction") }
+            item { GroupCard {
+                ActionRow(Icons.Outlined.FilePresent,"Existing files",Conflict.entries.getOrNull(prefs.conflict)?.short ?: Conflict.KeepBoth.short,true) {
+                    vm.panel=Panel.Choice("If a file already exists",Conflict.entries.map {it.label},prefs.conflict) {vm.change(prefs.copy(conflict=it))}
+                }
+                Row(Modifier.fillMaxWidth().clickable {vm.change(prefs.copy(newFolder=!prefs.newFolder))}.padding(horizontal=21.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.CreateNewFolder,null,Modifier.size(22.dp),colors.primary); Spacer(Modifier.width(16.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Create a new folder",style=fonts.titleMedium)
+                        Text("Extract each archive into its own folder by default",style=fonts.bodySmall,color=colors.onSurfaceVariant)
+                    }
+                    Switch(prefs.newFolder,{vm.change(prefs.copy(newFolder=it))})
+                }
+                Row(Modifier.fillMaxWidth().clickable {vm.change(prefs.copy(flatten=!prefs.flatten))}.padding(horizontal=21.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.FolderOff,null,Modifier.size(22.dp),colors.primary); Spacer(Modifier.width(16.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Flatten folders",style=fonts.titleMedium)
+                        Text("Write files directly into the destination",style=fonts.bodySmall,color=colors.onSurfaceVariant)
+                    }
+                    Switch(prefs.flatten,{vm.change(prefs.copy(flatten=it))})
+                }
+                Row(Modifier.fillMaxWidth().clickable {vm.change(prefs.copy(deleteAfter=!prefs.deleteAfter))}.padding(horizontal=21.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.DeleteOutline,null,Modifier.size(22.dp),if(prefs.deleteAfter) colors.error else colors.primary); Spacer(Modifier.width(16.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Delete archive after extract",style=fonts.titleMedium,color=if(prefs.deleteAfter) colors.error else colors.onSurface)
+                        Text("Only after a fully verified extraction. Off by default",style=fonts.bodySmall,color=colors.onSurfaceVariant)
+                    }
+                    Switch(prefs.deleteAfter,{vm.change(prefs.copy(deleteAfter=it))})
+                }
+            } }
             item { SubHead("Storage & access") }
             item { GroupCard {
                 ActionRow(Icons.Outlined.Storage,"Internal storage",sizeText(vm.snapshot.volume.free)+" free",true) {vm.panel=Panel.Storage}

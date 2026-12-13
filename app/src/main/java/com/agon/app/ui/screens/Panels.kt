@@ -40,6 +40,18 @@ import kotlinx.coroutines.withContext
 @Composable
 fun Panels(vm: ValeModel) {
     val busy=vm.busy
+    // Ask-on-conflict outranks the progress dialog: extraction is parked waiting for this answer.
+    val conflict=vm.awaitingConflict
+    if (conflict!=null) {
+        AlertDialog(
+            onDismissRequest={vm.answerConflict(false)},
+            icon={Icon(Icons.Outlined.FilePresent,null,tint=colors.primary)},
+            title={Text("File already exists")},
+            text={Text("${conflict.substringAfterLast('/')} is already in this location.\n\nReplace it, or keep both copies?")},
+            confirmButton={TextButton({vm.answerConflict(true)}) {Text("Replace")}},
+            dismissButton={TextButton({vm.answerConflict(false)}) {Text("Keep both")}}
+        )
+    }
     if (busy!=null) {
         var visible by remember(busy) {mutableStateOf(false)}
         LaunchedEffect(busy) { delay(180);visible=true }
@@ -540,22 +552,78 @@ private fun UnpackPanel(vm:ValeModel,p:Panel.Unpack) {
     val files=remember(p) {b.selected(p.keys)}
     var dest by rememberSaveable {mutableStateOf(p.dir)}
     var place by rememberSaveable {mutableStateOf(p.place)}
-    var folder by rememberSaveable {mutableStateOf(true)}
+    var folder by rememberSaveable {mutableStateOf(vm.prefs.newFolder)}
     var name by rememberSaveable {mutableStateOf(cleanName(stem(b.source.name)))}
     var pass by remember {mutableStateOf(b.password)}
+    var conflict by remember {mutableStateOf(p.options.conflict) }
+    var flatten by remember {mutableStateOf(p.options.flatten)}
+    var deleteAfter by remember {mutableStateOf(p.options.deleteSource)}
+    var extensions by remember {mutableStateOf(p.options.extensions)}
+    var pattern by remember {mutableStateOf(p.options.pattern)}
+    var more by rememberSaveable {mutableStateOf(false)}
     val needKey=b.locked && b.password.isEmpty()
+    val choosing = remember(more) {mutableStateOf(false)}
+    if (choosing.value) {
+        AlertDialog(
+            onDismissRequest={choosing.value=false},
+            title={Text("If a file already exists")},
+            text={
+                Column {
+                    Conflict.entries.forEach { option ->
+                        Row(Modifier.fillMaxWidth().clickable {conflict=option;choosing.value=false}
+                            .heightIn(min=48.dp).padding(vertical=4.dp),
+                            verticalAlignment=Alignment.CenterVertically) {
+                            RadioButton(selected=option==conflict,onClick={conflict=option;choosing.value=false})
+                            Spacer(Modifier.width(6.dp))
+                            Text(option.label,style=fonts.bodyLarge)
+                        }
+                    }
+                }
+            },
+            confirmButton={TextButton({choosing.value=false}) {Text("Done")}}
+        )
+    }
     SheetTitle(if (p.keys.isEmpty()) "Extract archive" else "Extract selection",b.source.name+"  •  "+fileCount(files.size))
     Column(Modifier.fillMaxWidth().padding(horizontal=21.dp)) {
         Spacer(Modifier.height(5.dp)); Destination(vm,dest,place) {dir,device -> dest=dir;place=device}
         Spacer(Modifier.height(10.dp)); SwitchRow("Create a new folder",folder) {folder=it}
         if (folder) NameField(name,"Folder name") {name=it}
         if (needKey) { Spacer(Modifier.height(10.dp));PasswordField(pass) {pass=it} }
-        Text("Existing items won’t be overwritten. Duplicates get a new name.",Modifier.padding(vertical=14.dp),style=fonts.bodySmall,color=colors.onSurfaceVariant)
-        val size=remember(files) {files.sumOf {it.bytes.coerceAtLeast(0)}}
-        SolidButton(if(size>0) "Extract  •  ${sizeText(size)}" else "Extract",Modifier.fillMaxWidth(),mark=Mark.Extract,enabled=(!folder || isValidName(name.trim())) && (!needKey || pass.isNotEmpty()) && b.nodes.isNotEmpty()) {
-            val device=place; val folderName=if(folder) name.trim() else null
-            if (device==null) vm.extract(p,dest,folderName,pass) else vm.extractOnDevice(p,device,folderName,pass)
+        Spacer(Modifier.height(4.dp))
+        ChoiceRow("If files exist: ${conflict.short}",false) {choosing.value=true}
+        if (conflict == Conflict.NewerOnly) Text("Only newer files in the archive replace existing ones.",Modifier.padding(start=22.dp,end=22.dp,bottom=6.dp),style=fonts.bodySmall,color=colors.onSurfaceVariant)
+        if (conflict == Conflict.Overwrite) Text("Existing files with the same names will be replaced.",Modifier.padding(start=22.dp,end=22.dp,bottom=6.dp),style=fonts.bodySmall,color=colors.onSurfaceVariant)
+        SwitchRow("Flatten folders",flatten) {flatten=it}
+        if (flatten) Text("All files go directly into the destination. Name clashes follow the policy above.",Modifier.padding(start=22.dp,end=22.dp,bottom=6.dp),style=fonts.bodySmall,color=colors.onSurfaceVariant)
+        if (!more) TextButton({more=true},Modifier.padding(start=12.dp)) {
+            Icon(Icons.Outlined.Tune,null,Modifier.size(18.dp));Spacer(Modifier.width(8.dp));Text("Filters and cleanup")
+        } else {
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(extensions,{extensions=it},Modifier.fillMaxWidth(),shape=corners,
+                label={Text("Only these extensions")},placeholder={Text("jpg png  (empty = all)")},singleLine=true)
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(pattern,{pattern=it},Modifier.fillMaxWidth(),shape=corners,
+                label={Text("Name pattern")},placeholder={Text("*.log or photo-2024*")},singleLine=true)
+            Spacer(Modifier.height(4.dp))
+            SwitchRow("Delete archive after success",deleteAfter) {deleteAfter=it}
+            if (deleteAfter) Text("Only removed when every selected file extracts without skips.",Modifier.padding(start=22.dp,end=22.dp,bottom=6.dp),style=fonts.bodySmall,color=colors.onSurfaceVariant)
         }
-        if(vm.current !is Page.Contents) TextButton({vm.show(Page.Contents(b,p.place))},Modifier.fillMaxWidth().padding(top=6.dp)) {Text("Browse contents")}
+        Spacer(Modifier.height(8.dp))
+        val filtered = if (extensions.isBlank() && pattern.isBlank()) files else null
+        val size=remember(files,extensions,pattern) {filtered?.sumOf {it.bytes.coerceAtLeast(0)} ?: -1L}
+        val label=when {
+            size>0 -> "Extract  •  ${sizeText(size)}"
+            size==0L && filtered!=null -> "Extract"
+            else -> "Extract with filters"
+        }
+        SolidButton(label,Modifier.fillMaxWidth(),mark=Mark.Extract,enabled=(!folder || isValidName(name.trim())) && (!needKey || pass.isNotEmpty()) && b.nodes.isNotEmpty()) {
+            val device=place; val folderName=if(folder) name.trim() else null
+            val options=ExtractOptions(conflict,flatten,extensions,pattern,deleteAfter)
+            // Remember the policy so the next extraction starts from the same choices.
+            vm.change(vm.prefs.copy(conflict=conflict.ordinal,flatten=flatten,newFolder=folder,deleteAfter=deleteAfter))
+            if (device==null) vm.extract(p.copy(options=options),dest,folderName,pass)
+            else vm.extractOnDevice(p.copy(options=options),device,folderName,pass)
+        }
+        Text("Zip Slip protection and free-space checks always run.",Modifier.padding(vertical=14.dp),style=fonts.bodySmall,color=colors.onSurfaceVariant)
     }
 }

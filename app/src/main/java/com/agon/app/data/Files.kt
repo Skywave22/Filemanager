@@ -34,13 +34,24 @@ data class Preferences(
     val theme: Int = 2, val sort: Int = 0, val descending: Boolean = false, val foldersFirst: Boolean = true,
     val grid: Boolean = false, val hidden: Boolean = false, val format: Int = 0, val level: Int = 1,
     val quick: List<Int> = categoryOrder.take(4), val stars: Set<String> = emptySet(),
-    val recent: List<String> = emptyList(), val log: List<Event> = emptyList()
+    val recent: List<String> = emptyList(), val log: List<Event> = emptyList(),
+    // Extraction defaults. conflict stores a Conflict ordinal for forward compatibility.
+    val conflict: Int = Conflict.KeepBoth.ordinal,
+    val flatten: Boolean = false,
+    val newFolder: Boolean = true,
+    val deleteAfter: Boolean = false
 ) {
+    val extractOptions get() = ExtractOptions(
+        conflict = Conflict.entries.getOrNull(conflict) ?: Conflict.KeepBoth,
+        flatten = flatten,
+        deleteSource = deleteAfter
+    )
     fun validated() = copy(
         theme = theme.takeIf { it in themes.indices } ?: 2,
         sort = sort.takeIf { it in sorts.indices } ?: 0,
         level = level.takeIf { it in levels.indices } ?: 1,
         format = format.takeIf { Pack.entries.getOrNull(it)?.raw == false } ?: 0,
+        conflict = conflict.takeIf { it in Conflict.entries.indices } ?: Conflict.KeepBoth.ordinal,
         quick = (quick.filter { it in shortcuts.indices } + shortcuts.indices).distinct().take(4)
     )
 }

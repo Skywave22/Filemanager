@@ -125,31 +125,87 @@ class ArchiveEngine(private val scratch: File, private val modern: Boolean) {
     }
 
     fun unpack(book: Book, keys: Set<String>, directory: File?, password: String, work: Work) {
+        unpack(book, keys, directory, password, work, ExtractOptions(conflict = Conflict.KeepBoth))
+    }
+
+    /**
+     * Extract with an explicit conflict policy and optional filters.
+     *
+     * @param asked resolves Ask conflicts: true overwrites, false keeps both. Called off the UI thread.
+     * @param journal records every file written for safe rollback on cancel/failure
+     * @return counters for the completion message
+     */
+    fun unpack(
+        book: Book, keys: Set<String>, directory: File?, password: String, work: Work,
+        options: ExtractOptions, journal: ExtractJournal? = null, asked: (String) -> Boolean = { false }
+    ): ExtractReport {
         val chosen = book.selected(keys)
         val bytes = chosen.sumOf { it.bytes.coerceAtLeast(0) }
         val limit = directory?.let { (it.ensureDir().usableSpace - 16 * MIB).coerceAtLeast(0) } ?: Long.MAX_VALUE
         work.start(bytes, limit)
+        if (directory != null) checkFreeSpace(directory, bytes)
         var matched = 0
+        var written = 0
+        var replaced = 0
+        var kept = 0
+        var skipped = 0
+        val base = directory?.canonicalPath?.let { File(it) }
         val timestamps = mutableListOf<Pair<File,Long>>()
         walk(book.parts, password, work) { node, read ->
             if (keys.isNotEmpty() && !included(node.path, keys)) return@walk
-            val dest = directory?.checkedChild(node.path)
-            if (node.folder) {
-                dest?.ensureDir()
-                if (dest != null && node.time > 0) timestamps += dest to node.time
-            } else {
-                if (node.locked && password.isEmpty()) throw NeedsPassword()
-                if (dest != null && dest.exists()) throw IOException("A duplicate file was found in the archive.")
-                dest?.parentFile?.ensureDir()
-                val length = if (dest == null) read(discard) else dest.outputStream().buffered().use { read(it) }
-                if (node.bytes >= 0 && length != node.bytes) throw IOException("Incomplete data in ${node.name}. Check the archive and all its parts.")
-                if (node.time > 0) dest?.setLastModified(node.time)
-                matched++
+            if (options.activeFilter && !options.accepts(node)) {
+                if (!node.folder) matched++
+                return@walk
             }
+            if (node.folder) {
+                val dir = base?.let { if (options.flatten) it else it.checkedChild(node.path) }
+                if (dir != null) {
+                    if (!dir.isDirectory) dir.ensureDir()
+                    if (node.time > 0) timestamps += dir to node.time
+                }
+                return@walk
+            }
+            if (node.locked && password.isEmpty()) throw NeedsPassword()
+            var dest: File? = when {
+                base == null -> null
+                options.flatten -> File(base, node.name)
+                else -> base.checkedChild(node.path)
+            }
+            // Files are written immediately, so a later flatten collision is visible to exists().
+            if (dest != null && dest.exists()) {
+                val target = dest
+                dest = when (options.conflict) {
+                    Conflict.Overwrite -> { replaced++; target }
+                    Conflict.NewerOnly -> if (node.time > 0 && target.lastModified() >= node.time) { skipped++; null } else { replaced++; target }
+                    Conflict.Skip -> { skipped++; null }
+                    Conflict.KeepBoth -> { kept++; uniqueIsolated(target.parentFile!!, target.name) }
+                    Conflict.Ask -> if (asked(node.path)) { replaced++; target } else { kept++; uniqueIsolated(target.parentFile!!, target.name) }
+                }
+            }
+            val target = dest
+            if (target == null) {
+                read(discard)
+            } else {
+                target.parentFile?.ensureDir()
+                val name = node.name
+                val expected = node.bytes
+                target.withSiblingPart { part ->
+                    val n = part.outputStream().buffered().use { read(it) }
+                    if (expected >= 0 && n != expected) throw IOException("Incomplete data in $name. Check the archive and all its parts.")
+                    journal?.record(part)
+                    if (target.isDirectory && !target.deleteRecursively()) throw IOException("Could not replace ${target.name}.")
+                    if (!part.renameTo(target)) throw IOException("Could not save $name.")
+                    journal?.record(target)
+                }
+                if (node.time > 0) target.setLastModified(node.time)
+                written++
+            }
+            matched++
         }
-        if (matched != chosen.size) throw IOException("The archive changed. Reopen it and try again.")
+        if (matched < chosen.size - skipped) throw IOException("The archive changed. Reopen it and try again.")
         // Creating a child changes its parent's mtime. Restore directory dates last.
-        timestamps.asReversed().forEach { (dir, time) -> dir.setLastModified(time) }
+        timestamps.asReversed().forEach { (dir, time) -> runCatching { dir.setLastModified(time) } }
+        return ExtractReport(written = written, replaced = replaced, keptBoth = kept, skipped = skipped)
     }
 
     private fun walk(parts: List<File>, password: String, work: Work, comment: (String)->Unit = {}, visitor: Visit) {

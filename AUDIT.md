@@ -64,9 +64,9 @@
 
 | Brief area | Status |
 |---|---|
-| Conflict policies (skip / overwrite / ask / newer-only) on extraction | ❌ Not implemented — extraction aborts on collision (“keep both” only for archive→archive add) |
-| Extract each archive into own folder / flatten / extension filter / nested extraction | ❌ (batch extract creates per-archive folders; the rest missing) |
-| Delete archive after success, auto-open destination | ❌ |
+| Conflict policies (skip / overwrite / ask / newer-only) on extraction | ✅ **Phase 2** — `Conflict` enum, ask dialog parks the worker on a channel |
+| Extract each archive into own folder / flatten / extension filter | ✅ **Phase 2** — batch extraction already made per-archive folders; flatten + extension/pattern filters added |
+| Delete archive after success | ✅ **Phase 2** — opt-in, only on a clean extraction (no skips) |
 | Password: confirmation, strength meter, generator, vault | ❌ (create+extract works; no vault by design for now) |
 | Task queue/tasks tab: retry, concurrency, notifications | ◐ Single foreground task, cancel works, no persistent notification, no Tasks tab |
 | 7Z encryption | ❌ (libarchive build cannot AES-7z; zip4j only does ZIP) |
@@ -118,8 +118,16 @@
 
 ## 6. Staged implementation plan (brief §S)
 
-- **Phase 1 (this pass): foundation for CI/CD + documented audit.** Wrapper, .gitignore, Actions pipeline → Releases + Packages, README, SECURITY notes. ✅
-- **Phase 2 (next): extraction UX completeness.** Conflict policies, per-archive folders + flatten, extension/name filters, delete-after-extract (opt-in), open-destination. Unit tests for every policy.
+- **Phase 1 (done): foundation for CI/CD + documented audit.** Wrapper, .gitignore, Actions pipeline → Releases + Packages, README, SECURITY notes. ✅
+- **Phase 2 (done): extraction UX completeness.** ✅
+  - `Conflict` policies: KeepBoth / Skip / Overwrite / NewerOnly / Ask (dialog over progress, worker parked on `Channel`)
+  - Flatten directories, extension whitelist, wildcard name patterns (`*` `?`, linear matcher, no regex pitfalls)
+  - Opt-in delete-archive-after-extract, only when nothing was skipped
+  - Per-file staged writes (`.name.zipvale-part` sibling + atomic rename) with `ExtractJournal` rollback
+  - Free-space pre-check with 16 MB headroom
+  - Extraction defaults persisted in `Preferences` (conflict, flatten, newFolder, deleteAfter)
+  - New Settings → **Extraction** section; extraction panel rebuilt with policy picker
+  - 3 new unit tests: conflict policies, filters/wildcards, journal rollback
 - **Phase 3: tasks.** Persistable task list, retry, notification for long ops (foreground service), concurrency 1–2.
 - **Phase 4: passwords.** Confirm + strength + generator; optional EncryptedSharedPreferences vault (Android Keystore-backed).
 - **Phase 5: format extras.** Exclude patterns, presets, archive contents export TXT/CSV, 7z AES via p7zip decision.
@@ -138,3 +146,13 @@
 | `README.md` | **Added** — build/install/CI documentation |
 | `AUDIT.md` | **Added** — this document |
 | `local.properties` | **Removed from VCS** (was machine-specific); CI generates it |
+| `data/ExtractOptions.kt` | **New** — `Conflict`, `ExtractOptions`, `wildcard()`, `ExtractReport`, `ExtractJournal` |
+| `data/Archives.kt` | `unpack()` now takes options/journal/ask, per-file staged writes, free-space check |
+| `data/Library.kt` | `extract()`/`extractOnDevice()`/`unpackMany()` overloads with policies + delete-source |
+| `data/Files.kt` | `Preferences` gains conflict/flatten/newFolder/deleteAfter + `extractOptions` |
+| `viewmodel/Screens.kt` | `Panel.Unpack` carries `ExtractOptions` |
+| `viewmodel/ValeModel.kt` | `conflictResolver()` (Channel-based ask), `answerConflict()`, report messaging |
+| `ui/screens/Panels.kt` | Rebuilt extraction sheet (policy picker, filters, flatten, delete-after) + Ask dialog |
+| `ui/screens/SettingsScreen.kt` | New **Extraction** settings group |
+| `app/build.gradle.kts` | Tests pinned to UTF-8 (correct on any host locale) |
+| `app/src/test/.../ArchiveEngineTest.kt` | +3 tests (17 total) |

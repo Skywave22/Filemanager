@@ -27,6 +27,9 @@ Install: download the APK on Android, open it, allow *Install unknown apps*.
 - Compression levels: Fast, Normal, Maximum, Store
 - Browse archive contents *without extracting*; per-entry sizes, CRC32, encryption method
 - Extract all or selected entries to app storage or any SAF folder
+- **Conflict policies**: ask, keep both, skip, overwrite, or only-if-newer
+- Flatten directories, extension whitelist, wildcard name patterns (`*.log`)
+- Optional delete-archive-after-extract (only on a fully clean extraction)
 - Add, remove, rename, replace, move entries inside ZIP/7Z/TAR
 - **AES-256** password-protected ZIPs; password extraction for ZIP/7Z and libarchive formats
 - Split archives (.z01… / .7z.001…)

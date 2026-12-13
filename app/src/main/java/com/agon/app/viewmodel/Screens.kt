@@ -71,7 +71,10 @@ sealed interface Panel {
     }
     data class PackFiles(val sources: List<File>, val dir: String, val place: DeviceFolder? = null, val from: Book? = null) : Panel
     data class Hashes(val name:String, val sha:String, val crc:String) : Panel
-    data class Unpack(val book: Book, val keys: Set<String>, val dir: String, val place: DeviceFolder? = null) : Panel
+    data class Unpack(
+        val book: Book, val keys: Set<String>, val dir: String, val place: DeviceFolder? = null,
+        val options: ExtractOptions = ExtractOptions(conflict = Conflict.KeepBoth)
+    ) : Panel
     data class ArchiveOptions(val page: Page.Contents) : Panel
     data class EntryOptions(val page:Page.Contents, val paths:Set<String>) : Panel
     data class MoveEntries(val page:Page.Contents, val paths:Set<String>) : Panel

@@ -13,6 +13,7 @@ import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -32,6 +33,9 @@ class ValeModel(private val app: Application) : AndroidViewModel(app) {
     var ready by mutableStateOf(false); private set
     var loadError by mutableStateOf<String?>(null); private set
     var panel by mutableStateOf<Panel?>(null)
+    // Ask-on-conflict bridge: worker thread waits on the channel while the UI dialog is open.
+    private var pendingConflict: Channel<Boolean>? = null
+    var awaitingConflict by mutableStateOf<String?>(null); private set
     var clipboard by mutableStateOf<FileClipboard?>(null); private set
     var snapshot by mutableStateOf(Snapshot(emptyList(), Volume())); private set
     var allAccess by mutableStateOf(lib.hasAccess()); private set
@@ -294,7 +298,10 @@ class ValeModel(private val app: Application) : AndroidViewModel(app) {
     }
     fun message(text: String) { calls.trySend(Call.Message(text)) }
     fun alert(title: String, desc: String) { panel = Panel.Info(title, desc) }
-    fun cancel() { if (busy != null && !finalizing) cancelRequested = true }
+    fun cancel() {
+        if (busy != null && !finalizing) cancelRequested = true
+        pendingConflict?.trySend(false)
+    }
     private fun <T> runTask(title: String, update: Boolean = false, retry: ((String) -> Unit)? = null, action: suspend (Work) -> T, success: (T) -> Unit) {
         if (busy != null) return
         if (update) reload?.cancel()
@@ -419,7 +426,7 @@ class ValeModel(private val app: Application) : AndroidViewModel(app) {
     fun extractHere(book:Book,place:DeviceFolder?) {
         panel=Panel.Confirm("Extract here?","Unpack ${book.source.name} into ${place?.name ?: location(directoryOf(book))}. Existing items keep their names.","Extract") {
             withKey(book,book.password) {pass ->
-                val options=Panel.Unpack(book,emptySet(),directoryOf(book),place)
+                val options=Panel.Unpack(book,emptySet(),directoryOf(book),place,prefs.extractOptions)
                 if(place!=null) extractOnDevice(options,place,null,pass) else extract(options,options.dir,null,pass)
             }
         }
@@ -460,11 +467,14 @@ class ValeModel(private val app: Application) : AndroidViewModel(app) {
         val files=nodes.map {lib.file(it.path)}
         panel=Panel.Target("Extract to folders",nodes.first().parent) { dest ->
             fun start(password:String) {
-                runTask("Extracting archives",true,::start,{lib.unpackMany(files,dest,password,it)}) { folders ->
+                val options=prefs.extractOptions
+                runTask("Extracting archives",true,::start,{lib.unpackMany(files,dest,password,it,options)}) { folders ->
                     current.selected=emptySet()
                     if(current is Page.Picker) pop()
+                    val skipped=folders.sumOf {it.second.skipped}
                     event("Extracted",lib.file(dest),"${folders.size} archives")
-                    goToFolder(dest);message("Extracted to ${folders.size} separate folders")
+                    goToFolder(dest)
+                    message("Extracted to ${folders.size} folders${if(skipped>0) "  •  $skipped skipped" else ""}")
                 }
             }
             start("")
@@ -472,15 +482,45 @@ class ValeModel(private val app: Application) : AndroidViewModel(app) {
     }
     fun extractPanel(book: Book, selection: Set<String> = emptySet()) {
         val place = if (book.writable) null else (current as? Page.Device)?.folder ?: (current as? Page.Contents)?.place
-        panel = Panel.Unpack(book, selection, directoryOf(book), place)
+        panel = Panel.Unpack(book, selection, directoryOf(book), place, prefs.extractOptions)
     }
     fun extract(p: Panel.Unpack, to: String, name: String?, password: String) {
-        runTask("Extracting", true, { extract(p, to, name, it) }, { lib.extract(p.book, p.keys, password, to, name, it) }) { dest ->
+        val options = p.options
+        val ask = conflictResolver(options.conflict)
+        runTask("Extracting", true, { extract(p, to, name, it) },
+            { lib.extract(p.book, p.keys, password, to, name, it, options, ask) }) { (dest, report) ->
             if (current is Page.Picker) pop()
             current.selected = emptySet(); event("Extracted", dest, p.book.source.name)
-            show(Page.Local(dir = lib.key(dest))); message("Extracted ${fileCount(p.book.selected(p.keys).size)}")
+            show(Page.Local(dir = lib.key(dest)))
+            if (report.empty) message("Nothing was extracted") else message(report.summary())
         }
     }
+
+    /**
+     * Ask-on-conflict resolver. Runs on the IO dispatcher inside runTask, so it parks the
+     * worker thread on a suspending channel instead of blocking the UI.
+     */
+    private fun conflictResolver(policy: Conflict): (String) -> Boolean {
+        if (policy != Conflict.Ask) return { false }
+        // UNLIMITED: trySend from the UI thread must never fail if receive() hasn't parked yet.
+        val answers = Channel<Boolean>(Channel.UNLIMITED)
+        return { path ->
+            awaitingConflict = path
+            pendingConflict = answers
+            val answer = runBlocking { answers.receive() }
+            pendingConflict = null
+            awaitingConflict = null
+            answer
+        }
+    }
+
+    /** UI hook for the Ask policy dialog. */
+    fun answerConflict(overwrite: Boolean) {
+        pendingConflict?.trySend(overwrite)
+        panel = null
+    }
+
+    fun currentConflict(): String? = awaitingConflict
     private fun withKey(book: Book, pass: String, task: (String) -> Unit) {
         if (book.locked && pass.isEmpty()) panel = Panel.Password("Enter the password for ${book.source.name}", task) else task(pass)
     }
@@ -776,8 +816,11 @@ class ValeModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
     fun extractOnDevice(p: Panel.Unpack, folder: DeviceFolder, name: String?, password: String) {
-        runTask("Extracting to device", true, { extractOnDevice(p,folder,name,it) }, {lib.extractOnDevice(p.book,p.keys,password,folder,name,it)}) { dest ->
-            event("Extracted",null,p.book.source.name); deviceResult(dest); message("Extracted ${fileCount(p.book.selected(p.keys).size)}")
+        val options = p.options
+        runTask("Extracting to device", true, { extractOnDevice(p,folder,name,it) },
+            {lib.extractOnDevice(p.book,p.keys,password,folder,name,it,options)}) { (dest, report) ->
+            event("Extracted",null,p.book.source.name); deviceResult(dest)
+            if (report.empty) message("Nothing was extracted") else message(report.summary())
         }
     }
     fun send(files: List<File>, view: Boolean = false) { panel = null; calls.trySend(Call.Send(files, view)) }
