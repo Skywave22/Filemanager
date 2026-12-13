@@ -32,6 +32,8 @@ Install: download the APK on Android, open it, allow *Install unknown apps*.
 - Optional delete-archive-after-extract (only on a fully clean extraction)
 - Add, remove, rename, replace, move entries inside ZIP/7Z/TAR
 - **AES-256** password-protected ZIPs; password extraction for ZIP/7Z and libarchive formats
+- Password **confirmation**, live **strength meter** (entropy estimate), and one-tap **secure generator**
+- **Password vault** — save/suggest passwords, unlocked by a key held in the Android Keystore; vault-first unlock
 - Split archives (.z01… / .7z.001…)
 - Integrity testing with CRC authentication
 - **Repair damaged ZIPs** — recovers every byte-verified entry into a fresh archive
@@ -47,7 +49,8 @@ Install: download the APK on Android, open it, allow *Install unknown apps*.
 
 **Privacy**
 - Works fully offline
-- No passwords stored or logged
+- Saved passwords are AES-GCM–encrypted with a key that never leaves the Android Keystore; nothing is logged
+- The security model is disclosed in-app: ZIP encrypts contents, not file names
 - Zip Slip, archive-bomb, and path-traversal protections built in
 - Staged writes: canceling never corrupts existing files
 

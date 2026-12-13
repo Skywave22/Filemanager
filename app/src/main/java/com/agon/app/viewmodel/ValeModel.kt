@@ -27,6 +27,7 @@ private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
 class ValeModel(private val app: Application) : AndroidViewModel(app) {
     val lib = Library(app)
+    val vault = PasswordVault(app)
     val calls = Channel<Call>(Channel.UNLIMITED)
     val stack = mutableStateListOf<Page>(Page.Home())
     val current get() = stack.last()
@@ -37,6 +38,7 @@ class ValeModel(private val app: Application) : AndroidViewModel(app) {
     var panel by mutableStateOf<Panel?>(null)
     // Ask-on-conflict bridge: worker thread waits on the channel while the UI dialog is open.
     private var pendingConflict: Channel<Boolean>? = null
+    private var retryName: String? = null
     var awaitingConflict by mutableStateOf<String?>(null); private set
     // Task plumbing: the store mirrors progress; this id links the running job to its record.
     private var activeTaskId: String? = null
@@ -308,6 +310,26 @@ class ValeModel(private val app: Application) : AndroidViewModel(app) {
         if(items.isNotEmpty()) calls.trySend(Call.Send(files,view,documents))
     }
     fun message(text: String) { calls.trySend(Call.Message(text)) }
+
+    // ---- Password vault ----------------------------------------------------
+    fun savePassword(name: String, password: String) {
+        if (password.isEmpty()) return
+        runCatching { vault.put(name, password) }
+            .onSuccess { message("Password saved to vault") }
+            .onFailure { message("Could not save to vault") }
+    }
+
+    fun forgetPassword(name: String) {
+        runCatching { vault.remove(name) }.onSuccess { message("Removed from vault") }
+    }
+
+    /** Suggest the vaulted password for an archive the moment a prompt is needed. */
+    fun vaultPassword(name: String): String? = runCatching { vault.get(name) }.getOrNull()
+
+    fun unlockWith(name: String, use: (String) -> Unit) {
+        val known = vaultPassword(name)
+        if (known != null) use(known) else panel = Panel.Password("Enter the password for $name", use, name)
+    }
     fun alert(title: String, desc: String) { panel = Panel.Info(title, desc) }
     fun cancel() {
         if (busy != null && !finalizing) cancelRequested = true
@@ -361,7 +383,7 @@ class ValeModel(private val app: Application) : AndroidViewModel(app) {
                 busy = null; activeTaskId = null
                 TaskStore.finish(taskId, Task.Status.Failed, "Password required")
                 TaskService.stop(app)
-                if (retry == null) alert("Password required", e.message.orEmpty()) else panel = Panel.Password(e.message.orEmpty(), retry)
+                if (retry == null) alert("Password required", e.message.orEmpty()) else panel = Panel.Password(e.message.orEmpty(), retry, retryName ?: "")
             } catch (e: Exception) {
                 busy = null; activeTaskId = null
                 if (update) refreshStorage()
@@ -453,8 +475,12 @@ class ValeModel(private val app: Application) : AndroidViewModel(app) {
     }
     fun archive(f: File, extract: Boolean = false, key: String = "") {
         val place = if (lib.local(f)) null else (current as? Page.Device)?.folder ?: (current as? Page.Contents)?.place
+        retryName = f.name
+        // Try the vault first: if a saved password exists, the prompt is skipped entirely.
+        val vaultKey = if (key.isEmpty() && f.extension.lowercase() in zipTypes) vaultPassword(f.name) else null
+        val effectiveKey = key.ifEmpty { vaultKey.orEmpty() }
         runTask("Reading archive", retry = { archive(f, extract, it) }, action = { work ->
-            try { lib.engine.inspect(f, key, lib.local(f), work) }
+            try { lib.engine.inspect(f, effectiveKey, lib.local(f), work) }
             catch (e:NeedsPassword) {throw e}
             catch (e:IOException) {
                 if(!f.extension.equals("zip",true)) throw e
@@ -581,7 +607,7 @@ class ValeModel(private val app: Application) : AndroidViewModel(app) {
 
     fun currentConflict(): String? = awaitingConflict
     private fun withKey(book: Book, pass: String, task: (String) -> Unit) {
-        if (book.locked && pass.isEmpty()) panel = Panel.Password("Enter the password for ${book.source.name}", task) else task(pass)
+        if (book.locked && pass.isEmpty()) panel = Panel.Password("Enter the password for ${book.source.name}", task, book.source.name) else task(pass)
     }
     fun verify(book: Book, key: String = book.password, passwordTest:Boolean=false): Unit = withKey(book, key) { password ->
         runTask(if(passwordTest) "Verifying password" else "Checking archive", retry = { verify(book, it,passwordTest) }, action = { work ->

@@ -90,7 +90,7 @@ sealed interface Panel {
     }
     data class Confirm(val title: String, val description: String, val action: String, val danger: Boolean = false, val yes: () -> Unit) : Panel
     data class Info(val title: String, val message: String, val success: Boolean = false) : Panel
-    data class Password(val message: String, val use: (String) -> Unit) : Panel
+    data class Password(val message: String, val use: (String) -> Unit, val archive: String = "") : Panel
 }
 sealed interface Call {
     data class Message(val text: String) : Call

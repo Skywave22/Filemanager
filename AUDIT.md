@@ -55,7 +55,7 @@
 - Extraction writes only via `checkedChild()` canonical-path containment
 - Archive-bomb guards: `MAX_ITEMS` 100 000, 64-deep folder copy cap, usable-space budget in `Work`, 64 MB 7z memory cap
 - Staged writes + atomic rename everywhere; mid-operation cancellation leaves originals intact
-- No passwords persisted (no vault) — explicitly disclosed in-app
+- Saved passwords live only in an AES-GCM vault whose key never leaves the Android Keystore (no plaintext on disk, no logging); the UI states plainly that filenames are not encrypted
 - Symlinks/hardlinks/special files refused by the libarchive reader
 
 ---
@@ -67,7 +67,7 @@
 | Conflict policies (skip / overwrite / ask / newer-only) on extraction | ✅ **Phase 2** — `Conflict` enum, ask dialog parks the worker on a channel |
 | Extract each archive into own folder / flatten / extension filter | ✅ **Phase 2** — batch extraction already made per-archive folders; flatten + extension/pattern filters added |
 | Delete archive after success | ✅ **Phase 2** — opt-in, only on a clean extraction (no skips) |
-| Password: confirmation, strength meter, generator, vault | ❌ (create+extract works; no vault by design for now) |
+| Password: confirmation, strength meter, generator, vault | ✅ **Phase 4** — confirm field, 4-segment strength meter with entropy estimate, SecureRandom generator, Keystore AES-GCM vault |
 | Task queue/tasks tab: retry, concurrency, notifications | ✅ **Phase 3** — Tasks tab, live progress, retry, foreground-service notification, interrupt recovery |
 | 7Z encryption | ❌ (libarchive build cannot AES-7z; zip4j only does ZIP) |
 | RAR creation | ❌ not legally/technically supported — correct decision |
@@ -136,7 +136,7 @@
   - **Interruption recovery**: on process start anything left Running becomes Interrupted (never silently "resumed")
   - Serial by design: one heavy task at a time (prevents storage contention on low-end devices); queueing is UI-level via busy guard
   - 5 new unit tests for store transitions
-- **Phase 4: passwords.** Confirm + strength + generator; optional EncryptedSharedPreferences vault (Android Keystore-backed).
+- **Phase 4 (done): passwords.** Confirm + strength + generator; Keystore-backed AES-GCM vault (save/suggest/remember, vault-first unlock); honest security-model messaging. ✅
 - **Phase 5: format extras.** Exclude patterns, presets, archive contents export TXT/CSV, 7z AES via p7zip decision.
 - **Phase 6: tools.** Batch rename patterns, empty/old/large finders, content search (text files), hex viewer.
 - **Phase 7: release hygiene.** Cosmetics (AutoMirrored icons), a11y labels, low-RAM retest, signed **release** keystore via repository secrets, Play/Obtainium metadata.
@@ -171,3 +171,9 @@
 | `ui/components/Common.kt` | Tab 3 renamed Activity → Tasks |
 | `MainActivity.kt` | Renders TasksScreen, trim-memory interrupt signal |
 | `app/src/test/.../TasksTest.kt` | **New** — 5 store tests (22 total) |
+| `data/Passwords.kt` | **New** — strength model, SecureRandom generator, Keystore AES-GCM vault |
+| `ui/screens/Panels.kt` | Confirm field, strength meter, Suggest/Clear, save-to-vault, vault chips in unlock prompt |
+| `viewmodel/ValeModel.kt` | Vault API (`savePassword`/`forgetPassword`/`vaultPassword`), vault-first unlock |
+| `viewmodel/Screens.kt` | `Panel.Password` carries the archive name for vault lookup |
+| `ui/screens/SettingsScreen.kt` | New **Security** settings group (vault manager, security-model disclosure) |
+| `app/src/test/.../PasswordTest.kt` | **New** — 6 strength/generator tests (28 total) |

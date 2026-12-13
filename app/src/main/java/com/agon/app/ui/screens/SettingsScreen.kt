@@ -100,6 +100,22 @@ fun SettingsScreen(vm: ValeModel) {
                     Switch(prefs.deleteAfter,{vm.change(prefs.copy(deleteAfter=it))})
                 }
             } }
+            item { SubHead("Security") }
+            item { GroupCard {
+                val names=remember(vm.panel) {runCatching {vm.vault.names()}.getOrDefault(emptyList())}
+                ActionRow(Icons.Outlined.Password,"Password vault",
+                    if(names.isEmpty()) "No saved passwords" else "${itemCount(names.size)} saved • encrypted by Android Keystore",true) {
+                    vm.panel=Panel.Choice("Saved passwords",names+listOf("Clear all saved"),-1) { i ->
+                        if (i==names.size) {
+                            vm.panel=Panel.Confirm("Clear the vault?","All saved passwords are permanently erased from this device. Archives stay encrypted; you can still type passwords manually.","Erase",true) {vm.vault.clear();vm.message("Vault cleared")}
+                        } else vm.panel=Panel.Confirm("Remove ${names[i]}?","Forget this saved password for ${names[i]}. The archive itself is unchanged.","Remove") {vm.forgetPassword(names[i])}
+                    }
+                }
+                ActionRow(Icons.Outlined.Shield,"Security model",
+                    "AES-256 ZIP, Keystore vault, no plaintext on disk",true) {
+                    vm.alert("How Zipvale protects data", "ZIP archives use AES-256 when a password is set. File names are not encrypted by the ZIP format — anyone can list contents even with a password.\n\nSaved passwords live in a single vault file encrypted with a 256-bit key that never leaves the Android Keystore. There is no plaintext password anywhere on disk and no logging of secrets.\n\nPassword recovery is impossible by design: without the password, data cannot be decrypted. Use the Suggest button to generate strong passwords.")
+                }
+            } }
             item { SubHead("Storage & access") }
             item { GroupCard {
                 ActionRow(Icons.Outlined.Storage,"Internal storage",sizeText(vm.snapshot.volume.free)+" free",true) {vm.panel=Panel.Storage}

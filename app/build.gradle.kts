@@ -35,7 +35,10 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
     // Test JVMs inherit the host locale; force UTF-8 so CJK/emoji archive names round-trip.
-    tasks.withType<Test>().configureEach { systemProperty("file.encoding", "UTF-8") }
+    tasks.withType<Test>().configureEach {
+        systemProperty("file.encoding", "UTF-8")
+        maxHeapSize = "512m"
+    }
     packaging.resources.merges += setOf("META-INF/NOTICE*", "META-INF/LICENSE*", "META-INF/DEPENDENCIES")
 }
 

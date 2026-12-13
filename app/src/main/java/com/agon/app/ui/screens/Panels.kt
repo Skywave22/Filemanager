@@ -73,7 +73,27 @@ fun Panels(vm: ValeModel) {
             }
             is Panel.Password -> {
                 var key by remember {mutableStateOf("")}
-                AlertDialog(onDismissRequest=dismiss,title={Text("Password required")},text={ Column { Text(p.message); Spacer(Modifier.height(14.dp)); PasswordField(key) {key=it} } },confirmButton={TextButton({dismiss();p.use(key)},enabled=key.isNotEmpty()) {Text("Unlock")}},dismissButton={TextButton(dismiss){Text("Cancel")}})
+                var remember by remember {mutableStateOf(false)}
+                val suggestions=remember { vm.vault.names() }
+                AlertDialog(onDismissRequest=dismiss,title={Text("Password required")},text={
+                    Column {
+                        Text(p.message)
+                        Spacer(Modifier.height(14.dp))
+                        PasswordField(key) {key=it}
+                        if (suggestions.isNotEmpty()) {
+                            Spacer(Modifier.height(6.dp))
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                                suggestions.take(6).forEach { name ->
+                                    AssistChip(onClick={ vm.vaultPassword(name)?.let {key=it} },label={Text(name,maxLines=1,overflow=TextOverflow.Ellipsis)})
+                                }
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth().clickable {remember=!remember}.padding(vertical=6.dp),verticalAlignment=Alignment.CenterVertically) {
+                            Checkbox(remember,{remember=it});Spacer(Modifier.width(6.dp))
+                            Text("Remember in vault",style=fonts.bodyMedium)
+                        }
+                    }
+                },confirmButton={TextButton({dismiss();if(remember && p.archive.isNotBlank()) vm.savePassword(p.archive,key);p.use(key)},enabled=key.isNotEmpty()) {Text("Unlock")}},dismissButton={TextButton(dismiss){Text("Cancel")}})
             }
             is Panel.Target -> DestinationDialog(vm,p.title,p.start,dismiss) {dismiss();p.choose(it)}
             is Panel.MoveEntries -> ArchiveDestination(vm,p,dismiss)
@@ -388,6 +408,32 @@ private fun ArchivePanel(vm:ValeModel,page:Page.Contents) {
 private fun NameField(value:String,label:String,set:(String)->Unit) {
     OutlinedTextField(value,set,Modifier.fillMaxWidth(),shape=corners,label={Text(label)},singleLine=true, isError=value.isNotBlank() && !isValidName(value.trim()), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done))
 }
+/** Four-segment strength bar with the honest bits-of-entropy estimate beneath. */
+@Composable
+private fun StrengthMeter(password:String) {
+    val strength=remember(password) {PasswordStrength.of(password)}
+    val tone=when(strength.level) {
+        0,1 -> colors.error
+        2 -> androidx.compose.ui.graphics.Color(0xFFED8B1C)
+        else -> androidx.compose.ui.graphics.Color(0xFF0AB487)
+    }
+    if (password.isEmpty()) { Text("Use at least 12 characters, mixing words and symbols.",Modifier.padding(top=6.dp),style=fonts.bodySmall,color=colors.onSurfaceVariant); return }
+    Column(Modifier.padding(top=8.dp)) {
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+            repeat(4) { i ->
+                Box(Modifier.weight(1f).height(5.dp).clip(RoundedCornerShape(3.dp))
+                    .background(if (i < strength.level + (if (strength.level==4) 0 else 1)) tone else colors.outlineVariant))
+            }
+        }
+        Spacer(Modifier.height(5.dp))
+        Row {
+            Text(strength.label,style=fonts.titleSmall,color=tone)
+            Spacer(Modifier.width(8.dp))
+            Text("≈ ${strength.bits.toInt()} bits",style=fonts.bodySmall,color=colors.onSurfaceVariant)
+        }
+    }
+}
+
 @Composable
 private fun PasswordField(value:String,set:(String)->Unit) {
     var peek by remember {mutableStateOf(false)}
@@ -481,6 +527,8 @@ private fun PackPanel(vm:ValeModel,p:Panel.PackFiles) {
     var level by rememberSaveable {mutableIntStateOf(vm.prefs.level)}
     var lock by rememberSaveable {mutableStateOf(p.from?.locked==true)}
     var pass by remember {mutableStateOf("")}
+    var confirm by remember {mutableStateOf("")}
+    var saveToVault by rememberSaveable {mutableStateOf(false)}
     var split by rememberSaveable {mutableStateOf(false)}
     var size by rememberSaveable {mutableStateOf("10")}
     var more by remember {mutableStateOf(false)}
@@ -499,7 +547,8 @@ private fun PackPanel(vm:ValeModel,p:Panel.PackFiles) {
     val encryption=format==Pack.Zip || (format==Pack.Seven && Build.VERSION.SDK_INT>=26)
     val choices=if(format.multi) levelOrder else levelOrder.drop(1)
     val effectiveLevel=if(level in choices) level else 1
-    val valid=(separate || isValidName(name.trim())) && (!lock || (encryption && pass.isNotEmpty())) && (!split || !format.multi || (size.toIntOrNull() ?: 0) in 1..100000) && (format!=Pack.Zip || comment.toByteArray().size<=65535)
+    val passReady = !lock || (encryption && pass.isNotEmpty() && pass == confirm)
+    val valid=(separate || isValidName(name.trim())) && passReady && (!split || !format.multi || (size.toIntOrNull() ?: 0) in 1..100000) && (format!=Pack.Zip || comment.toByteArray().size<=65535)
     SheetTitle(when {p.from!=null -> "Convert archive";separate -> "Batch compression";else -> "Create archive"},p.from?.let {"${it.source.name}  ·  Original kept"} ?: (itemCount(p.sources.size)+" selected"))
     Column(Modifier.fillMaxWidth().padding(horizontal=21.dp)) {
         if(p.sources.size>1) SwitchRow("Separate archives",separate) { separate=it }
@@ -525,6 +574,22 @@ private fun PackPanel(vm:ValeModel,p:Panel.PackFiles) {
                 Text("This format can’t be encrypted. Choose ZIP or turn protection off to continue.",style=fonts.bodySmall,color=colors.error)
             } else if(lock) {
                 PasswordField(pass) {pass=it}
+                StrengthMeter(pass)
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                    TextButton({ pass=PasswordGenerator.generate(); confirm=pass }) {
+                        Icon(Icons.Outlined.AutoAwesome,null,Modifier.size(17.dp));Spacer(Modifier.width(7.dp));Text("Suggest")
+                    }
+                    Spacer(Modifier.weight(1f))
+                    TextButton({ pass="";confirm="" }) { Text("Clear") }
+                }
+                OutlinedTextField(confirm,{confirm=it},Modifier.fillMaxWidth(),shape=corners,singleLine=true,
+                    label={Text("Confirm password")},
+                    isError=confirm.isNotEmpty() && confirm!=pass,
+                    supportingText=if(confirm.isNotEmpty() && confirm!=pass) {{Text("Passwords don’t match")}} else null,
+                    visualTransformation=PasswordVisualTransformation(),
+                    keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password,imeAction=ImeAction.Done))
+                SwitchRow("Save in password vault",saveToVault) {saveToVault=it}
+                if (saveToVault) Text("Stored encrypted by Android Keystore on this device only.",style=fonts.bodySmall,color=colors.onSurfaceVariant)
                 Text("AES-256 protects file contents, not names. Passwords can’t be recovered.",Modifier.padding(vertical=7.dp),style=fonts.bodySmall,color=colors.onSurfaceVariant)
             }
         }
@@ -541,6 +606,7 @@ private fun PackPanel(vm:ValeModel,p:Panel.PackFiles) {
             val base=name.trim().removeSuffix(".${format.ext}").ifEmpty {"Archive"}
             val opts=PackJob(if(separate) "Batch" else if(format.raw) name.trim() else base,format,effectiveLevel,if(encryption && lock) pass else "",if(format.multi && split) size.toInt() else 0, if(format==Pack.Zip) comment else "", separate)
             val device=place
+            if (lock && encryption && saveToVault && pass.isNotEmpty()) vm.savePassword(opts.name, pass)
             if (p.from!=null) vm.repack(p.from,dest,device,opts)
             else if (device==null) vm.create(p.sources,dest,opts) else vm.createOnDevice(p.sources,device,opts)
         }
