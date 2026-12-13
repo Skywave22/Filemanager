@@ -91,6 +91,8 @@ sealed interface Panel {
     data class Confirm(val title: String, val description: String, val action: String, val danger: Boolean = false, val yes: () -> Unit) : Panel
     data class Info(val title: String, val message: String, val success: Boolean = false) : Panel
     data class Password(val message: String, val use: (String) -> Unit, val archive: String = "") : Panel
+    /** Free-text pattern editor: wildcards, commas, no file-name validation. */
+    data class Patterns(val title: String, val description: String, val initial: String, val onSave: (String) -> Unit) : Panel
 }
 sealed interface Call {
     data class Message(val text: String) : Call

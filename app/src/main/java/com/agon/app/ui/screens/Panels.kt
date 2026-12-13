@@ -67,6 +67,20 @@ fun Panels(vm: ValeModel) {
         when (p) {
             is Panel.Info -> AlertDialog(onDismissRequest=dismiss,icon={ Icon(if(p.success) Icons.Outlined.CheckCircle else Icons.Outlined.Info,null,tint=colors.primary) },title={Text(p.title)},text={Text(p.message,Modifier.verticalScroll(rememberScrollState()))},confirmButton={TextButton(dismiss) {Text("OK")}})
             is Panel.Confirm -> AlertDialog(onDismissRequest=dismiss,title={Text(p.title)},text={Text(p.description)},confirmButton={TextButton({dismiss();p.yes()}) {Text(p.action,color=if(p.danger) colors.error else colors.primary)}},dismissButton={TextButton(dismiss){Text("Cancel")}})
+            is Panel.Patterns -> {
+                var value by rememberSaveable {mutableStateOf(p.initial)}
+                AlertDialog(onDismissRequest=dismiss,title={Text(p.title)},text={
+                    Column {
+                        Text(p.description,style=fonts.bodySmall,color=colors.onSurfaceVariant)
+                        Spacer(Modifier.height(12.dp))
+                        OutlinedTextField(value,{value=it},Modifier.fillMaxWidth(),shape=corners,minLines=3,maxLines=6,
+                            label={Text("Patterns")},placeholder={Text("*.tmp, .DS_Store")})
+                        val parsed=excludePatterns(value)
+                        Text(if(parsed.isEmpty()) "No exclusions" else "${parsed.size} pattern${if(parsed.size==1) "" else "s"}: ${parsed.take(4).joinToString(", ")}${if(parsed.size>4) " …" else ""}",
+                            Modifier.padding(top=8.dp),style=fonts.bodySmall,color=colors.onSurfaceVariant)
+                    }
+                },confirmButton={TextButton({dismiss();p.onSave(value.trim())}) {Text("Save")}},dismissButton={TextButton(dismiss){Text("Cancel")}})
+            }
             is Panel.Ask -> {
                 var value by rememberSaveable {mutableStateOf(p.initial)}
                 AlertDialog(onDismissRequest=dismiss,title={Text(p.title)},text={ NameField(value,p.label) {value=it} },confirmButton={TextButton({dismiss();p.onSave(value.trim())}, enabled=isValidName(value.trim())) {Text("Save")}},dismissButton={TextButton(dismiss){Text("Cancel")}})
@@ -394,6 +408,11 @@ private fun ArchivePanel(vm:ValeModel,page:Page.Contents) {
     }
     ActionRow(Icons.Outlined.Verified,"Test archive","Read and check all files") {vm.verify(b)}
     ActionRow(Icons.Outlined.Fingerprint,if (b.parts.size==1) "Checksums" else "First part checksums") {vm.fingerprint(b.source)}
+    if(b.nodes.isNotEmpty()) ActionRow(Icons.Outlined.FormatListBulleted,"Export contents list","CSV or text file for spreadsheets and records") {
+        vm.panel=Panel.Choice("Export contents list",listOf("CSV (spreadsheet)","Plain text (.txt)"),-1) {i ->
+            vm.exportListing(b,if(i==0) Listing.CSV else Listing.TXT)
+        }
+    }
     if(b.zip && b.parts.size==1 && !b.locked) ActionRow(Icons.Outlined.Build,"Repair ZIP") {vm.repair(b.source)}
     ActionRow(Icons.Outlined.Share,"Share${if(b.parts.size>1) " all parts" else ""}") {vm.send(b.parts)}
     ActionRow(Icons.Outlined.SaveAlt,"Save to device") {vm.export(b.parts)}
@@ -535,6 +554,9 @@ private fun PackPanel(vm:ValeModel,p:Panel.PackFiles) {
     var separate by rememberSaveable {mutableStateOf(p.sources.size>1 && (vm.current as? Page.Picker)?.purpose==Purpose.Batch)}
     var comment by rememberSaveable {mutableStateOf(p.from?.comment.orEmpty())}
     var showComment by rememberSaveable {mutableStateOf(comment.isNotEmpty())}
+    var exclude by rememberSaveable {mutableStateOf(vm.prefs.exclude)}
+    var showExclude by rememberSaveable {mutableStateOf(exclude.isNotBlank())}
+    val patterns=remember(exclude) {excludePatterns(exclude)}
     val allowRaw=p.from==null && p.sources.singleOrNull()?.isFile==true
     fun chooseFormat(next: Pack) {
         val original = p.sources.singleOrNull()?.name
@@ -564,6 +586,14 @@ private fun PackPanel(vm:ValeModel,p:Panel.PackFiles) {
         },confirmButton={TextButton({more=false}) {Text("Close")}})
         if (format != Pack.Tar) {
             Spacer(Modifier.height(16.dp)); Text("Compression",style=fonts.titleSmall); Spacer(Modifier.height(7.dp))
+            // Presets are shortcuts over the same level enum, not a second setting.
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                listOf("Fastest" to STORE, "Balanced" to 1, "Smallest" to 2).forEach { (label,value) ->
+                    val has=value in choices
+                    FilterChip(selected=effectiveLevel==value && has, onClick={if(has) level=value}, enabled=has, label={Text(label)})
+                }
+            }
+            Spacer(Modifier.height(7.dp))
             Segment(choices.map {levels[it]},choices.indexOf(effectiveLevel)) {level=choices[it]}
             if(effectiveLevel==STORE) Text("Store files without compression.",Modifier.padding(top=6.dp),style=fonts.bodySmall,color=colors.onSurfaceVariant)
         }
@@ -597,6 +627,13 @@ private fun PackPanel(vm:ValeModel,p:Panel.PackFiles) {
             SwitchRow("Split into parts",split) {split=it}
             if(split) OutlinedTextField(size,{size=it.filter(Char::isDigit).take(6)},Modifier.fillMaxWidth(),shape=corners,label={Text("Maximum part size")},suffix={Text("MB")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))
         }
+        Spacer(Modifier.height(6.dp))
+        SwitchRow("Exclude files",showExclude) {showExclude=it}
+        if (showExclude) {
+            OutlinedTextField(exclude,{exclude=it},Modifier.fillMaxWidth(),shape=corners,singleLine=true,
+                label={Text("Patterns")},placeholder={Text("*.tmp, .DS_Store")},
+                supportingText={Text(if(patterns.isEmpty()) "Wildcards like *.log are matched against file names." else "${patterns.size} pattern${if(patterns.size==1) "" else "s"} will be left out of this archive")})
+        }
         if(format==Pack.Zip) {
             if(showComment) ZipCommentField(comment) {comment=it}
             else TextButton({showComment=true}) { Icon(Icons.Outlined.Comment,null,Modifier.size(18.dp));Spacer(Modifier.width(8.dp));Text("Add ZIP comment") }
@@ -604,7 +641,7 @@ private fun PackPanel(vm:ValeModel,p:Panel.PackFiles) {
         Spacer(Modifier.height(12.dp));Destination(vm,dest,place) {dir,device -> dest=dir;place=device}
         Spacer(Modifier.height(20.dp));SolidButton(when {separate->"Create ${p.sources.size} archives";p.from!=null->"Convert and save";else->"Create archive"},Modifier.fillMaxWidth(),mark=Mark.Compress,enabled=valid) {
             val base=name.trim().removeSuffix(".${format.ext}").ifEmpty {"Archive"}
-            val opts=PackJob(if(separate) "Batch" else if(format.raw) name.trim() else base,format,effectiveLevel,if(encryption && lock) pass else "",if(format.multi && split) size.toInt() else 0, if(format==Pack.Zip) comment else "", separate)
+            val opts=PackJob(if(separate) "Batch" else if(format.raw) name.trim() else base,format,effectiveLevel,if(encryption && lock) pass else "",if(format.multi && split) size.toInt() else 0, if(format==Pack.Zip) comment else "", separate, if(showExclude) patterns else emptyList())
             val device=place
             if (lock && encryption && saveToVault && pass.isNotEmpty()) vm.savePassword(opts.name, pass)
             if (p.from!=null) vm.repack(p.from,dest,device,opts)

@@ -68,6 +68,8 @@
 | Extract each archive into own folder / flatten / extension filter | ✅ **Phase 2** — batch extraction already made per-archive folders; flatten + extension/pattern filters added |
 | Delete archive after success | ✅ **Phase 2** — opt-in, only on a clean extraction (no skips) |
 | Password: confirmation, strength meter, generator, vault | ✅ **Phase 4** — confirm field, 4-segment strength meter with entropy estimate, SecureRandom generator, Keystore AES-GCM vault |
+| Compression presets + exclude patterns on create | ✅ **Phase 5** — Fastest/Balanced/Smallest presets, wildcard exclusions (per-archive + persisted default) |
+| Export archive contents as TXT/CSV | ✅ **Phase 5** — `archiveListing()` + Save-as picker, works on locked archives (never decrypts) |
 | Task queue/tasks tab: retry, concurrency, notifications | ✅ **Phase 3** — Tasks tab, live progress, retry, foreground-service notification, interrupt recovery |
 | 7Z encryption | ❌ (libarchive build cannot AES-7z; zip4j only does ZIP) |
 | RAR creation | ❌ not legally/technically supported — correct decision |
@@ -137,7 +139,7 @@
   - Serial by design: one heavy task at a time (prevents storage contention on low-end devices); queueing is UI-level via busy guard
   - 5 new unit tests for store transitions
 - **Phase 4 (done): passwords.** Confirm + strength + generator; Keystore-backed AES-GCM vault (save/suggest/remember, vault-first unlock); honest security-model messaging. ✅
-- **Phase 5: format extras.** Exclude patterns, presets, archive contents export TXT/CSV, 7z AES via p7zip decision.
+- **Phase 5 (done): format extras.** Compression presets, exclude patterns on create (+ persisted default in Settings), contents export TXT/CSV. ✅
 - **Phase 6: tools.** Batch rename patterns, empty/old/large finders, content search (text files), hex viewer.
 - **Phase 7: release hygiene.** Cosmetics (AutoMirrored icons), a11y labels, low-RAM retest, signed **release** keystore via repository secrets, Play/Obtainium metadata.
 
@@ -177,3 +179,11 @@
 | `viewmodel/Screens.kt` | `Panel.Password` carries the archive name for vault lookup |
 | `ui/screens/SettingsScreen.kt` | New **Security** settings group (vault manager, security-model disclosure) |
 | `app/src/test/.../PasswordTest.kt` | **New** — 6 strength/generator tests (28 total) |
+| `data/ExtractOptions.kt` | `excludePatterns`/`excludes` matcher, `archiveListing` (CSV/TXT), `humanSize` |
+| `data/Archives.kt` | `PackJob.exclude`; entry map filtered before writing |
+| `data/Files.kt` | `Preferences.exclude` (persisted default) |
+| `viewmodel/Screens.kt` | `Panel.Patterns` (wildcard editor, no name validation) |
+| `viewmodel/ValeModel.kt` | `exportListing()` — builds listing off the UI thread, routes through Save picker |
+| `ui/screens/Panels.kt` | Preset chips, exclude field with live pattern count, Export contents list action |
+| `ui/screens/SettingsScreen.kt` | "Excluded by default" row |
+| `app/src/test/.../ExcludeTest.kt` | **New** — 8 matcher/listing tests (36 total) |

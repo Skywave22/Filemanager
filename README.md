@@ -29,9 +29,12 @@ Install: download the APK on Android, open it, allow *Install unknown apps*.
 - Extract all or selected entries to app storage or any SAF folder
 - **Conflict policies**: ask, keep both, skip, overwrite, or only-if-newer
 - Flatten directories, extension whitelist, wildcard name patterns (`*.log`)
+- **Exclude patterns** when creating (`*.tmp`, `.DS_Store`, `node_modules`) — per archive or saved as default
+- **Export a contents list** to CSV or TXT — works on locked archives without decrypting
 - Optional delete-archive-after-extract (only on a fully clean extraction)
 - Add, remove, rename, replace, move entries inside ZIP/7Z/TAR
 - **AES-256** password-protected ZIPs; password extraction for ZIP/7Z and libarchive formats
+- **Compression presets** (Fastest / Balanced / Smallest) plus fine-grained level control
 - Password **confirmation**, live **strength meter** (entropy estimate), and one-tap **secure generator**
 - **Password vault** — save/suggest passwords, unlocked by a key held in the Android Keystore; vault-first unlock
 - Split archives (.z01… / .7z.001…)

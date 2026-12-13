@@ -68,6 +68,7 @@ fun SettingsScreen(vm: ValeModel) {
                     vm.panel=Panel.Choice("Default format",Pack.entries.filterNot {it.raw}.map {it.label},prefs.format) {vm.change(prefs.copy(format=it))}
                 }
                 ActionRow(Icons.Outlined.Compress,"Compression level",levels[prefs.level],true) {vm.panel=Panel.Choice("Compression level",levelOrder.map {levels[it]},levelOrder.indexOf(prefs.level)) {vm.change(prefs.copy(level=levelOrder[it]))}}
+                ActionRow(Icons.Outlined.FilterAlt,"Excluded by default",if(prefs.exclude.isBlank()) "None" else prefs.exclude,true) {vm.panel=Panel.Patterns("Default exclude patterns","Files matching these wildcards are left out of new archives. Separate with commas: *.tmp, .DS_Store, Thumbs.db. Leave empty to include everything.",prefs.exclude){vm.change(prefs.copy(exclude=it))}}
                 ActionRow(Icons.Outlined.Apps,"App backups","Save installed APK files as ZIP archives",true) {vm.show(Page.Packages())}
             } }
             item { SubHead("Extraction") }

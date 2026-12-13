@@ -516,6 +516,26 @@ class ValeModel(private val app: Application) : AndroidViewModel(app) {
             }
         }
     }
+    /**
+     * Export the archive's contents listing as CSV or plain text through the system
+     * file picker. The listing is built from the already-loaded node table, so it works
+     * for locked archives too — it never reads or decrypts file data.
+     */
+    fun exportListing(book:Book,format:Listing) {
+        val rows=book.nodes.map { Triple(it.path,it.bytes,it.folder) }
+        runTask("Preparing listing",action={work ->
+            work.start(rows.size.toLong())
+            val text=archiveListing(book.source.name,rows,format)
+            work.tick(rows.size)
+            val file=File(app.cacheDir,"${stem(book.source.name)}-contents.${format.ext}")
+            file.writeText(text)
+            file
+        }) { file ->
+            pendingExport=listOf(file)
+            awaitingFolderImport=false
+            calls.trySend(Call.Save(file.name))
+        }
+    }
     fun fingerprint(file:File) {
         runTask("Calculating checksums",action={work ->
             work.start(file.length()); val result=hashFile(file,work);Panel.Hashes(file.name,result.first,result.second)

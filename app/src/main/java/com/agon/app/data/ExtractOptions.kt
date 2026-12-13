@@ -79,6 +79,102 @@ fun wildcard(pattern: String, text: String): Boolean {
     return pi == p.length
 }
 
+/**
+ * Split a user-entered exclusion list into individual wildcard patterns.
+ *
+ * Accepts commas, semicolons, and any whitespace (including newlines) as separators,
+ * so "*.tmp, .DS_Store" and a pasted column of names both work. Blank entries dropped,
+ * duplicates removed, total limited so a pathological paste cannot stall matching.
+ */
+fun excludePatterns(input: String): List<String> =
+    input.split(',', ';', '\n', '\r', '\t', ' ')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+        .take(MAX_EXCLUDE_PATTERNS)
+
+const val MAX_EXCLUDE_PATTERNS = 100
+
+/**
+ * Should [path] (an archive-internal path like "photos/DCIM/IMG_1.jpg") be excluded?
+ *
+ * A pattern matches when it matches the file name exactly, the whole path, or any
+ * trailing portion of the path starting at a folder boundary — so "DCIM" excludes a
+ * folder and everything inside it, while "*.tmp" matches files anywhere in the tree.
+ * Matching is case-insensitive through [wildcard].
+ */
+fun excludes(path: String, patterns: List<String>): Boolean {
+    if (patterns.isEmpty()) return false
+    val segments = path.split('/')
+    for (pattern in patterns) {
+        if (pattern.isEmpty()) continue
+        // A pattern without '/' is a file name or folder name, matched at any depth:
+        // "*.tmp" catches every temp file, "node_modules" prunes it wherever it sits.
+        if ('/' !in pattern) {
+            if (segments.any { wildcard(pattern, it) }) return true
+            continue
+        }
+        // Patterns with a slash match the whole path or any trailing portion of it,
+        // so "docs/*.md" also applies inside "release/docs/notes.md".
+        if (wildcard(pattern, path)) return true
+        for (i in 1 until segments.size) {
+            if (wildcard(pattern, segments.subList(i, segments.size).joinToString("/"))) return true
+        }
+    }
+    return false
+}
+
+/** Formats offered when exporting an archive's contents listing. */
+enum class Listing(val label: String, val ext: String) { CSV("CSV (spreadsheet)", "csv"), TXT("Text", "txt") }
+
+/**
+ * Render an archive listing. Pure so it is unit-testable: CSV for spreadsheets
+ * (RFC 4180 quoting), TXT as aligned fixed-width columns for reading.
+ */
+fun archiveListing(
+    archive: String,
+    entries: List<Triple<String, Long, Boolean>>, // path, size in bytes, isFolder
+    format: Listing
+): String {
+    val files = entries.count { !it.third }
+    val folders = entries.size - files
+    val total = entries.sumOf { if (it.third) 0L else it.second.coerceAtLeast(0) }
+    return if (format == Listing.CSV) buildString {
+        fun quote(text: String) = if (text.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) "\"" + text.replace("\"", "\"\"") + "\"" else text
+        append("Path,Type,Size (bytes),Size\r\n")
+        entries.forEach { (path, size, folder) ->
+            append(quote(path)).append(',').append(if (folder) "Folder" else "File").append(',')
+            append(if (folder) "" else size.toString()).append(',')
+            append(if (folder) "" else humanSize(size)).append("\r\n")
+        }
+    } else {
+        val nameWidth = entries.maxOfOrNull { it.first.length }?.coerceIn(8, 120) ?: 8
+        buildString {
+            appendLine(archive)
+            appendLine("$files files  •  $folders folders  •  ${humanSize(total)} total")
+            appendLine()
+            entries.forEach { (path, size, folder) ->
+                val shown = if (path.length > nameWidth) "…" + path.takeLast(nameWidth - 1) else path
+                append(shown)
+                append(" ".repeat(nameWidth - shown.length + 2))
+                append(when { folder -> "<folder>"; size >= 0 -> humanSize(size); else -> "?" })
+                appendLine()
+            }
+        }
+    }
+}
+
+/** Compact human size used by listings; independent of app resources so it is testable. */
+fun humanSize(bytes: Long): String {
+    if (bytes < 0) return "?"
+    if (bytes < 1024) return "$bytes B"
+    val units = listOf("KB", "MB", "GB", "TB")
+    var value = bytes.toDouble()
+    var unit = -1
+    while (value >= 1024 && unit < units.lastIndex) { value /= 1024; unit++ }
+    return (if (value >= 100) "%.0f".format(value) else "%.1f".format(value)) + " " + units[unit]
+}
+
 /** Result counters shown after extraction so the user always knows what happened. */
 data class ExtractReport(
     val written: Int = 0,

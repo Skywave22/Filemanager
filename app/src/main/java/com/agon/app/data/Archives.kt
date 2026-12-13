@@ -48,7 +48,12 @@ fun included(path: String, keys: Set<String>): Boolean {
     while (s.isNotEmpty()) { if (s in keys) return true; s = above(s) }
     return false
 }
-data class PackJob @JvmOverloads constructor(val name: String, val format: Pack, val level: Int = 1, val password: String = "", val partMb: Int = 0, val comment:String = "", val separate:Boolean = false)
+data class PackJob @JvmOverloads constructor(
+    val name: String, val format: Pack, val level: Int = 1, val password: String = "",
+    val partMb: Int = 0, val comment: String = "", val separate: Boolean = false,
+    /** Wildcard patterns whose matching paths are left out of the archive. */
+    val exclude: List<String> = emptyList()
+)
 class NeedsPassword(message: String = "Enter the password for this archive.") : IOException(message)
 
 private typealias Reader = (OutputStream) -> Long
@@ -390,6 +395,11 @@ class ArchiveEngine(private val scratch: File, private val modern: Boolean) {
                 val path = if (f == input) name else join(name, f.relativeTo(input).invariantSeparatorsPath)
                 if (entries.put(safeEntry(path), f)!=null) throw IOException("Two files share the same archive path: $path")
             }
+        }
+        if (job.exclude.isNotEmpty()) {
+            val kept = entries.filterKeys { !excludes(it, job.exclude) }
+            entries.clear(); entries.putAll(kept)
+            if (entries.isEmpty()) throw IOException("Every selected file matched your exclude patterns. Nothing to add.")
         }
         if (job.format.raw && (entries.size != 1 || sources.first().isDirectory)) throw IOException("This format requires one file.")
         val inputSize = entries.values.sumOf { if (it.isFile) it.length() else 0L }

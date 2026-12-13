@@ -39,7 +39,9 @@ data class Preferences(
     val conflict: Int = Conflict.KeepBoth.ordinal,
     val flatten: Boolean = false,
     val newFolder: Boolean = true,
-    val deleteAfter: Boolean = false
+    val deleteAfter: Boolean = false,
+    /** Default wildcard exclusions applied when creating archives ("*.tmp, .DS_Store"). */
+    val exclude: String = ""
 ) {
     val extractOptions get() = ExtractOptions(
         conflict = Conflict.entries.getOrNull(conflict) ?: Conflict.KeepBoth,
