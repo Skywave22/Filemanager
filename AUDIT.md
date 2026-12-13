@@ -70,6 +70,8 @@
 | Password: confirmation, strength meter, generator, vault | ✅ **Phase 4** — confirm field, 4-segment strength meter with entropy estimate, SecureRandom generator, Keystore AES-GCM vault |
 | Compression presets + exclude patterns on create | ✅ **Phase 5** — Fastest/Balanced/Smallest presets, wildcard exclusions (per-archive + persisted default) |
 | Export archive contents as TXT/CSV | ✅ **Phase 5** — `archiveListing()` + Save-as picker, works on locked archives (never decrypts) |
+| Batch rename with patterns | ✅ **Phase 6** — `{name}/{ext}/{n}/{nn}/{nnn}`, live preview, validated plans, collision-safe staged apply |
+| Empty/old/large finders, content search, hex viewer | ✅ **Phase 6** — `findFiles()`, `searchText()`, `hexDump()` |
 | Task queue/tasks tab: retry, concurrency, notifications | ✅ **Phase 3** — Tasks tab, live progress, retry, foreground-service notification, interrupt recovery |
 | 7Z encryption | ❌ (libarchive build cannot AES-7z; zip4j only does ZIP) |
 | RAR creation | ❌ not legally/technically supported — correct decision |
@@ -140,7 +142,7 @@
   - 5 new unit tests for store transitions
 - **Phase 4 (done): passwords.** Confirm + strength + generator; Keystore-backed AES-GCM vault (save/suggest/remember, vault-first unlock); honest security-model messaging. ✅
 - **Phase 5 (done): format extras.** Compression presets, exclude patterns on create (+ persisted default in Settings), contents export TXT/CSV. ✅
-- **Phase 6: tools.** Batch rename patterns, empty/old/large finders, content search (text files), hex viewer.
+- **Phase 6 (done): tools.** Batch rename (validated, two-phase, collision-safe), empty/old/large finders, case-insensitive content search, hex viewer with copy. ✅
 - **Phase 7: release hygiene.** Cosmetics (AutoMirrored icons), a11y labels, low-RAM retest, signed **release** keystore via repository secrets, Play/Obtainium metadata.
 
 ---
@@ -187,3 +189,10 @@
 | `ui/screens/Panels.kt` | Preset chips, exclude field with live pattern count, Export contents list action |
 | `ui/screens/SettingsScreen.kt` | "Excluded by default" row |
 | `app/src/test/.../ExcludeTest.kt` | **New** — 8 matcher/listing tests (36 total) |
+| `data/Tools.kt` | **New** — `expandPattern`/`planRename`/`applyRename`, `searchText`, `hexDump`, `findFiles` |
+| `viewmodel/Screens.kt` | `Page.Local.results`/`scopeNote` (tool result sets), `Panel.Rename`, `Panel.Hex` |
+| `viewmodel/ValeModel.kt` | `renameMany`, `batchRename`, `find`, `searchContents`, `hexView` |
+| `ui/screens/Panels.kt` | Rename preview dialog, hex dialog, batch-rename + hex actions |
+| `ui/screens/ToolsScreen.kt` | New **Find & inspect** group |
+| `ui/screens/Browsers.kt` | Tool result sets bypass the directory scan; result count as title |
+| `app/src/test/.../ToolsTest.kt` | **New** — 15 tests (51 total) |

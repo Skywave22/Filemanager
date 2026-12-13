@@ -35,6 +35,12 @@ sealed class Page(val tab: Int = -1) {
     class Home : Page(0)
     class Local(val group: Group = Group.Files, val dir: String = "") : Page(when (group) { Group.Files -> 1; Group.Starred -> 2; else -> -1 }) {
         var filters by mutableStateOf(FileFilters())
+        /**
+         * Results from a tool rather than a directory scan (finder hits, content-search
+         * matches). When set, the browser shows exactly these rows and skips the scan.
+         */
+        var results by mutableStateOf<List<Node>?>(null)
+        var scopeNote by mutableStateOf<String?>(null)
         init { if (group == Group.Search) query = "" }
     }
     class Picker @JvmOverloads constructor(val purpose: Purpose, val archive: Contents? = null, start: String = "", val replacing:String?=null) : Page() { var dir by mutableStateOf(start) }
@@ -93,6 +99,10 @@ sealed interface Panel {
     data class Password(val message: String, val use: (String) -> Unit, val archive: String = "") : Panel
     /** Free-text pattern editor: wildcards, commas, no file-name validation. */
     data class Patterns(val title: String, val description: String, val initial: String, val onSave: (String) -> Unit) : Panel
+    /** Hex dump of the head of a file. [size] is the whole file length, [dump] is the shown bytes. */
+    data class Hex(val name: String, val size: Long, val dump: String) : Panel
+    /** Batch rename with a live preview of the first few resulting names. */
+    data class Rename(val nodes: List<Node>) : Panel
 }
 sealed interface Call {
     data class Message(val text: String) : Call

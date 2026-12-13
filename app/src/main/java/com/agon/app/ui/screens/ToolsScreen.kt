@@ -52,6 +52,23 @@ fun ToolsScreen(vm:ValeModel) {
                     ActionRow(Icons.Outlined.VideoLibrary,"Video player","Open a video without importing a copy",true,onClick=vm::pickVideos)
                 }
             }
+            item {
+                Spacer(Modifier.height(18.dp)); Section("Find & inspect")
+                GroupCard(Modifier.padding(top=6.dp)) {
+                    ActionRow(Icons.Outlined.DriveFileRenameOutline,"Batch rename","Select files in a folder, then rename them with a pattern",true) {
+                        vm.panel=Panel.Info("Batch rename",
+                            "Open a folder, long-press to select files, then choose Batch rename in the selection menu.\n\nPatterns support {name}, {ext}, {n}, {nn} and {nnn}.")
+                    }
+                    ActionRow(Icons.Outlined.Search,"Search file contents","Find text inside documents and logs",true) {
+                        vm.panel=Panel.Patterns("Search file contents",
+                            "Case-insensitive plain-text search across readable text files. Large files over 2 MB are skipped so the scan stays fast.",
+                            "") {vm.searchContents(it)}
+                    }
+                    Finder.entries.forEach { finder ->
+                        ActionRow(Icons.Outlined.Search,"Find ${finder.title.lowercase()}",finder.description,true) {vm.find(finder)}
+                    }
+                }
+            }
             if(!vm.allAccess) item {TextButton({vm.manageAccess()},Modifier.padding(start=12.dp,top=10.dp)) {Text("Include internal storage in scans")}}
         }
     }

@@ -48,6 +48,10 @@ Install: download the APK on Android, open it, allow *Install unknown apps*.
 - Search with type, size, and age filters; Starred, Recent
 - **Tasks tab** — live progress, cancel, retry, and a foreground notification for long operations
 - Built-in editor for text files, image zoom viewer, audio/video player with queue + mini-player
+- **Batch rename** with patterns — `{name}_{nn}`, live preview, collision-safe
+- **Finders**: empty folders, files untouched for 2+ years, and files over 100 MB
+- **Content search** across text files, with line numbers
+- **Hex viewer** for the first 8 KB of any file
 - Storage analysis by category
 
 **Privacy**

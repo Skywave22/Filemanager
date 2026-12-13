@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,9 +21,12 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.input.*
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,6 +71,44 @@ fun Panels(vm: ValeModel) {
         when (p) {
             is Panel.Info -> AlertDialog(onDismissRequest=dismiss,icon={ Icon(if(p.success) Icons.Outlined.CheckCircle else Icons.Outlined.Info,null,tint=colors.primary) },title={Text(p.title)},text={Text(p.message,Modifier.verticalScroll(rememberScrollState()))},confirmButton={TextButton(dismiss) {Text("OK")}})
             is Panel.Confirm -> AlertDialog(onDismissRequest=dismiss,title={Text(p.title)},text={Text(p.description)},confirmButton={TextButton({dismiss();p.yes()}) {Text(p.action,color=if(p.danger) colors.error else colors.primary)}},dismissButton={TextButton(dismiss){Text("Cancel")}})
+            is Panel.Rename -> {
+                var pattern by rememberSaveable {mutableStateOf("{name}_{nn}")}
+                val files=remember(p) {p.nodes.map {vm.lib.file(it.path)}.filter {it.exists()}}
+                val plan=remember(pattern,p) {planRename(files,pattern)}
+                AlertDialog(onDismissRequest=dismiss,title={Text("Rename ${itemCount(files.size)}")},text={
+                    Column {
+                        OutlinedTextField(pattern,{pattern=it},Modifier.fillMaxWidth(),shape=corners,singleLine=true,label={Text("Pattern")})
+                        Text("{name}  {ext}  {n}  {nn}  {nnn}",Modifier.padding(top=6.dp),style=fonts.bodySmall,color=colors.onSurfaceVariant)
+                        if(plan.error!=null) Text(plan.error,Modifier.padding(top=8.dp),style=fonts.bodySmall,color=colors.error)
+                        else {
+                            Spacer(Modifier.height(10.dp))
+                            plan.items.take(3).forEach { item ->
+                                Row(Modifier.fillMaxWidth().padding(vertical=2.dp)) {
+                                    Text(item.from,Modifier.weight(1f),style=fonts.bodySmall,color=colors.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                    Text("  →  ",style=fonts.bodySmall,color=colors.onSurfaceVariant)
+                                    Text(item.to,Modifier.weight(1f),style=fonts.bodySmall,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                }
+                            }
+                            if(plan.items.size>3) Text("+ ${plan.items.size-3} more",style=fonts.bodySmall,color=colors.onSurfaceVariant)
+                            Text("${plan.changes} of ${plan.items.size} names will change",Modifier.padding(top=6.dp),style=fonts.bodySmall,color=colors.onSurfaceVariant)
+                        }
+                    }
+                },confirmButton={TextButton({dismiss();vm.batchRename(p.nodes,pattern)}) {Text("Rename")}},dismissButton={TextButton(dismiss){Text("Cancel")}})
+            }
+            is Panel.Hex -> {
+                val clipboard=LocalClipboardManager.current
+                val parts=p.dump.split('\n')
+                AlertDialog(onDismissRequest=dismiss,title={Text("Hex view")},text={
+                    Column {
+                        Text(p.name,style=fonts.bodyMedium,color=colors.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        Text("First ${sizeText(minOf(p.size,p.dump.length*2L))} of ${sizeText(p.size)}",style=fonts.bodySmall,color=colors.onSurfaceVariant)
+                        Spacer(Modifier.height(10.dp))
+                        SelectionContainer(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState())) {
+                            Text(p.dump,style=fonts.bodySmall,fontFamily=FontFamily.Monospace)
+                        }
+                    }
+                },confirmButton={TextButton({clipboard.setText(AnnotatedString(p.dump));dismiss()}) {Text("Copy")}},dismissButton={TextButton(dismiss){Text("Close")}})
+            }
             is Panel.Patterns -> {
                 var value by rememberSaveable {mutableStateOf(p.initial)}
                 AlertDialog(onDismissRequest=dismiss,title={Text(p.title)},text={
@@ -351,6 +393,8 @@ private fun FilePanel(vm:ValeModel,nodes:List<Node>) {
     ActionRow(Icons.Outlined.ContentCut,"Cut") {vm.copySelection(nodes,true)}
     ActionRow(Icons.Outlined.SaveAlt,"Save to device") {vm.export(files)}
     if(single!=null) ActionRow(Icons.Outlined.DriveFileRenameOutline,"Rename") {vm.rename(single)}
+    else ActionRow(Icons.Outlined.DriveFileRenameOutline,"Batch rename","Rename all with a pattern") {vm.renameMany(nodes)}
+    if(single!=null && !single.folder) ActionRow(Icons.Outlined.Code,"Hex view","Inspect the first 8 KB of bytes") {vm.hexView(single)}
     ActionRow(Icons.Outlined.FolderOpen,"Copy to") {vm.transfer(nodes,false)}
     ActionRow(Icons.AutoMirrored.Outlined.DriveFileMove,"Move to") {vm.transfer(nodes,true)}
     if(single!=null) {

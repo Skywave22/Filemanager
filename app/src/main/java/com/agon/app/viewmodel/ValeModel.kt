@@ -536,6 +536,109 @@ class ValeModel(private val app: Application) : AndroidViewModel(app) {
             calls.trySend(Call.Save(file.name))
         }
     }
+    // ---- Phase 6: batch rename, finders, content search, hex view ----------
+
+    fun renameMany(nodes: List<Node>) {
+        if (nodes.isEmpty()) { message("Select files first"); return }
+        panel = Panel.Rename(nodes)
+    }
+
+    /** Rename many files with one pattern. Plans off the UI thread, applies as one task. */
+    fun batchRename(nodes: List<Node>, pattern: String, onDone: () -> Unit = {}) {
+        val files = nodes.map { lib.file(it.path) }.filter { it.exists() }
+        if (files.isEmpty()) { message("Nothing to rename"); return }
+        panel = null
+        runTask("Renaming ${files.size} items", true, action = { work ->
+            val plan = planRename(files, pattern)
+            if (!plan.safe) throw IOException(plan.error ?: "The pattern can't be applied.")
+            work.start(plan.items.size.toLong())
+            val results = applyRename(plan)
+            work.tick(plan.items.size)
+            results
+        }) { results ->
+            remap(nodes.map { it.path }.zip(results.map { lib.key(it) }).toMap())
+            current.selected = emptySet()
+            event("Renamed", results.firstOrNull(), itemCount(results.size))
+            message("Renamed ${results.size} items")
+            onDone()
+        }
+    }
+
+    /** Rescan and find files matching [finder], then show them in the browser. */
+    fun find(finder: Finder) {
+        if (!allAccess && snapshot.fileCount == 0) { manageAccess(); return }
+        runTask("Scanning for ${finder.title.lowercase()}", action = { work ->
+            work.start()
+            val scan = runBlocking { withContext(Dispatchers.IO) { lib.snapshot(prefs.recent) } }
+            snapshot = scan
+            searchIndex = null
+            videoIndex = null
+            storageVersion++
+            work.tick(scan.entries.size)
+            val pool = scan.entries + (if (allAccess) scan.phoneFiles else emptyList())
+            findFiles(pool, finder)
+        }) { found ->
+            if (found.isEmpty()) alert(finder.title, "No files matched. ${finder.description}.")
+            else show(Page.Local(Group.Search).also { page ->
+                page.query = ""
+                page.results = found.sortedByDescending { if (it.folder) -1L else it.bytes }
+                page.scopeNote = "${found.size} ${finder.title.lowercase()}"
+            })
+        }
+    }
+
+    /** Case-insensitive text search across the scanned files. */
+    fun searchContents(query: String) {
+        if (query.isBlank()) { message("Enter something to search for"); return }
+        runTask("Searching file contents", action = { work ->
+            val pool = visible.filter { !it.folder && it.ext in textTypes }
+            work.start(pool.size.toLong())
+            val results = mutableListOf<TextMatch>()
+            for (node in pool) {
+                work.tick()
+                val file = runCatching { lib.file(node.path) }.getOrNull() ?: continue
+                if (!file.isFile) continue
+                results += runCatching { searchText(file, query) }.getOrDefault(emptyList())
+                if (results.size >= 300) break
+            }
+            results
+        }) { matches ->
+            if (matches.isEmpty()) alert("No matches", "\"$query\" wasn't found in any readable text file in Zipvale storage.")
+            else show(Page.Local(Group.Search).also { page ->
+                page.query = query
+                // One row per matching file so every existing file action still works.
+                page.results = matches.groupBy { it.file.absolutePath }.keys.mapNotNull { path ->
+                    val file = File(path)
+                    runCatching { Node(lib.key(file), false, file.length(), file.lastModified()) }.getOrNull()
+                }
+                page.scopeNote = "${matches.size} matching lines in ${page.results?.size ?: 0} files"
+            })
+        }
+    }
+
+    /** Show the first 8 KB of a file as a hex dump. */
+    fun hexView(node: Node) {
+        runTask("Reading bytes", action = { work ->
+            val file = lib.file(node.path)
+            require(file.isFile) { "That item is not a file." }
+            val length = minOf(file.length(), 8L * 1024).toInt()
+            work.start(file.length(), length.toLong())
+            val bytes = ByteArray(length)
+            var filled = 0
+            file.inputStream().use { input ->
+                while (filled < length) {
+                    val n = input.read(bytes, filled, length - filled)
+                    if (n < 0) break
+                    filled += n
+                }
+            }
+            work.tick(filled)
+            hexDump(bytes.copyOf(filled)) to file.length()
+        }) { (dump, size) ->
+            panel = Panel.Hex(node.name, size, dump)
+        }
+    }
+
     fun fingerprint(file:File) {
         runTask("Calculating checksums",action={work ->
             work.start(file.length()); val result=hashFile(file,work);Panel.Hashes(file.name,result.first,result.second)

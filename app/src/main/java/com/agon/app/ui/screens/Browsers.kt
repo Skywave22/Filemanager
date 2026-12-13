@@ -54,7 +54,13 @@ private fun SelectionTop(p: Page, items: List<Node>) {
 fun FilesScreen(vm: ValeModel, p: Page.Local) {
     val browse = p.group == Group.Files
     val query = p.query
-    val result = listing(vm,p.group,p.dir,query,filters=p.filters)
+    // Tool results (finder hits, content matches) bypass the directory scan entirely.
+    val toolResults = p.results
+    val result = if (toolResults != null) {
+        remember(toolResults, vm.prefs.sort, vm.prefs.descending) {
+            Result.success(toolResults.order(vm.prefs))
+        }
+    } else listing(vm,p.group,p.dir,query,filters=p.filters)
     val entries = result?.getOrNull().orEmpty()
     val selection = p.selected.isNotEmpty()
     val chosen = remember(entries,p.selected) {
@@ -67,6 +73,7 @@ fun FilesScreen(vm: ValeModel, p: Page.Local) {
                 selection -> SelectionTop(p,entries)
                 query!=null -> FindBar(query,if(p.group==Group.Search) "Search files and folders" else "Search ${p.group.title.lowercase()}", {p.query=it},vm::back,
                     focusOnOpen=!p.filters.active && vm.panel==null, filters=if(p.group==Group.Search) {{vm.panel=Panel.Filter(p)}} else null)
+                p.scopeNote!=null -> Top(p.scopeNote.orEmpty(), vm::back)
                 else -> Top(if(p.dir.isNotEmpty()) p.dir.substringAfterLast('/') else p.group.title, if(homeTab) null else vm::back) {
                     Tool(Icons.Outlined.Search,"Search") {p.query=""}
                     if(p.group==Group.Audio) Tool(Icons.Outlined.AudioFile,"Choose audio",action=vm::pickAudio)
