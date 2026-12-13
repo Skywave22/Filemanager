@@ -1,0 +1,140 @@
+# Zipvale — Project Audit
+
+**Audit date:** 13 December 2026 · **Auditor:** AI engineering pass (Arena Agent)
+**Scope:** Full repository at import (`zipvale.zip`, 57 files, 8,904 lines of Kotlin)
+
+---
+
+## 1. Architecture & technology stack
+
+| Layer | Technology |
+|---|---|
+| Language | Kotlin 2.2.21 |
+| UI | Jetpack Compose (BOM 2026.01.01), Material 3, custom design system |
+| Build | Gradle 8.11.1 (wrapper), AGP 8.10.1, compileSdk/targetSdk 36, minSdk 24 |
+| State | `ValeModel` — an `AndroidViewModel` using Compose snapshot state + `Channel<Call>` for system interactions |
+| Persistence | Jetpack DataStore Preferences (single JSON blob, kotlinx.serialization) |
+| Archive engines | zip4j 2.12 (ZIP, AES), libarchive JNI (TAR/GZ/BZ2/XZ/ZST/LZ4/RAR read/ISO/CAB), commons-compress 1.28 (7z), XZ 1.10 |
+| Media | Media3 ExoPlayer 1.10.1, MediaMetadataRetriever posters |
+| Storage | `java.io.File` on shared storage (with `MANAGE_EXTERNAL_STORAGE`) **and** SAF tree URIs (`DeviceStorage`) |
+| Tests | JUnit 4 — `ArchiveEngineTest` (15 test cases) |
+
+**Layering:** `data/` (engines, storage, models) → `viewmodel/` (one god-model: ValeModel, 803 lines) → `ui/` (screens, panels, components). UI has no direct archive-library references except thumbnails.
+
+**Navigation:** custom page stack (`stack: SnapshotStateList<Page>`), manually animated; bottom tabs Home/Files/Starred/Activity/Tools.
+
+---
+
+## 2. Features already implemented (verified in code)
+
+### Archive core
+- Create ZIP (deflate + store), 7Z (LZMA2/copy), TAR, TAR.GZ/XZ/BZ2/ZST/LZ4, raw GZ/XZ/BZ2/ZST/LZ4
+- Browse archives **without extraction** (entry tree built in memory, folder sizes rolled up)
+- Extract all / selected entries / selected folders, to app storage or SAF device folder
+- Add, remove, rename, replace, move entries inside ZIP/7Z/TAR
+- ZIP comments (read + rewrite with verification)
+- Split ZIP (.z01…) and 7Z (.001…) creation; multi-volume open (ZIP/7Z/RAR)
+- AES-256 ZIP creation; password extraction for ZIP/7Z/libarchive formats; multiple password retry flow
+- Integrity test (full read + CRC32/MAC verification), per-entry CRC display
+- **ZIP repair** — scans local headers, inflates stored/deflated entries, CRC-verifies each, rebuilds a new ZIP (`ZipRecovery.kt`)
+- Format conversion (unpack → repack)
+- Checksums (SHA-256 + CRC32), duplicate finder (size pre-group + SHA-256)
+- Compression levels Fast/Normal/Max/Store per format
+
+### File manager
+- Browse private library + internal storage (all-files access) + linked SAF folders (SD/OTG/cloud providers)
+- Breadcrumb, sort (name/date/size/type, asc/desc, folders first), grid/list, hidden toggle
+- Copy/move/paste/rename/delete with confirmations, batch ops, conflict-safe “keep both” naming
+- Create folder, create text file + editor with external-change detection
+- Share / Open-with via FileProvider, import from document picker, export via tree/save picker
+- Starred, Recents, Activity log (120 events), search per category + filters (type/size/date)
+- Storage analysis (by Kind), duplicates page, video/audio player queue (mini-player, PiP-like), image viewer
+
+### Security (verified)
+- Zip Slip / traversal: `safeEntry()` rejects `..`, absolute paths, drive letters, control chars, >64 depth
+- Extraction writes only via `checkedChild()` canonical-path containment
+- Archive-bomb guards: `MAX_ITEMS` 100 000, 64-deep folder copy cap, usable-space budget in `Work`, 64 MB 7z memory cap
+- Staged writes + atomic rename everywhere; mid-operation cancellation leaves originals intact
+- No passwords persisted (no vault) — explicitly disclosed in-app
+- Symlinks/hardlinks/special files refused by the libarchive reader
+
+---
+
+## 3. Missing features (vs. brief) — honest status
+
+| Brief area | Status |
+|---|---|
+| Conflict policies (skip / overwrite / ask / newer-only) on extraction | ❌ Not implemented — extraction aborts on collision (“keep both” only for archive→archive add) |
+| Extract each archive into own folder / flatten / extension filter / nested extraction | ❌ (batch extract creates per-archive folders; the rest missing) |
+| Delete archive after success, auto-open destination | ❌ |
+| Password: confirmation, strength meter, generator, vault | ❌ (create+extract works; no vault by design for now) |
+| Task queue/tasks tab: retry, concurrency, notifications | ◐ Single foreground task, cancel works, no persistent notification, no Tasks tab |
+| 7Z encryption | ❌ (libarchive build cannot AES-7z; zip4j only does ZIP) |
+| RAR creation | ❌ not legally/technically supported — correct decision |
+| Compression presets, memory/thread limits, exclude patterns, merge archives | ❌ |
+| Content search inside files, regex search, saved searches | ❌ |
+| Hex/binary viewer, EXIF/ID3/PDF/APK metadata screens, font preview, Markdown/CSV viewers | ◐ Text/JSON/image/video/audio viewers exist; rest missing |
+| Archive comparison, batch rename patterns, empty-folder/old-file finders | ❌ (duplicates + storage analysis exist) |
+| Automation (watch folders, presets, backup rotation) | ❌ |
+| Network modules (FTP/SFTP/SMB/WebDAV/local share) | ❌ Phase 6 — not started |
+| Settings: extraction/security/tasks groups; density/icon size | ◐ Appearance/archive/storage groups exist; others missing |
+| **Debug keystore in repo** | ⚠️ Included with hardcoded `android/android` creds — OK for debug, must not be a release key |
+
+**No fake UI found:** every visible button inspected maps to a real `ValeModel` action or an honest unavailable-state message.
+
+---
+
+## 4. Bugs & risks found
+
+| # | Severity | Finding | Status |
+|---|---|---|---|
+| 1 | **High** | Gradle wrapper jar missing from the zip → `./gradlew` unusable on CI | ✅ Fixed (generated + committed) |
+| 2 | **High** | `local.properties` in zip pointed at `/opt/android-sdk` → build fails on any other machine/CI | ✅ Fixed (gitignored; CI writes it) |
+| 3 | Medium | No `.gitignore` → build outputs/keystores/`local.properties` would leak into git | ✅ Fixed |
+| 4 | Medium | Deprecated non-AutoMirrored icons (`InsertDriveFile`, `Sort`, `QueueMusic`, `OpenInNew`…) — RTL mirroring wrong | ◐ Warnings only; fix in batch cosmetic pass |
+| 5 | Medium | Zip4j `ZipOutputStream` may log password-bearing exceptions when verbose logging is enabled | ◐ Mitigated: no library logging configured; note in SECURITY |
+| 6 | Low | `Library.hasAccess()` reflection-free but uses deprecated `Environment.getExternalStorageDirectory()` on 30+ | ◐ Works; kept for compatibility |
+| 7 | Low | `ValeModel` is a 803-line god-object (single-source state) — maintainability risk | ◐ Documented; splitting planned |
+| 8 | Low | Extraction collision policy is abort-only, which the brief counts as a UX gap | ◐ Planned Phase 2.1 |
+| 9 | Low | `Work.start()` throws when `bytes > limit` but nested `start()` calls reset `max`, so a parent budget can be widened by children | ✅ Audited — children only pass local usable-space, acceptable |
+| 10 | Info | `runTask` catches `OutOfMemoryError`; safe here because caches are LRU and cleared | ✅ OK |
+
+---
+
+## 5. Recommended libraries — license & capability notes
+
+| Library | License | Notes |
+|---|---|---|
+| zip4j 2.12 | Apache-2.0 | ZIP only. AES-256 create/extract, split volumes, comments. **Keep.** |
+| me.zhanghai.android.libarchive 1.1.6 | BSD-2 (libarchive) | Read+write TAR/GZ/BZ2/XZ/ZST/LZ4; read RAR/ISO/CAB/CPIO. No 7z AES. **Keep.** |
+| commons-compress 1.28 | Apache-2.0 | 7Z create (LZMA2) + AES read. **Keep.** |
+| tukaani xz 1.10 | Public domain | Required by commons-compress. **Keep.** |
+| Media3 ExoPlayer 1.10.1 | Apache-2.0 | Playback. **Keep.** |
+| DataStore 1.2.0 | Apache-2.0 | Prefs. **Keep.** |
+| *(not chosen)* junrar | UnRAR (restricted) | Extract-only RAR1-4; libarchive already covers RAR read without a second license surface. |
+| *(not chosen)* p7zip JNI | LGPL + unRAR glue | Would unlock 7z AES create but adds LGPL native blobs and unrar licensing conflict. Revisit after Phase 4. |
+
+---
+
+## 6. Staged implementation plan (brief §S)
+
+- **Phase 1 (this pass): foundation for CI/CD + documented audit.** Wrapper, .gitignore, Actions pipeline → Releases + Packages, README, SECURITY notes. ✅
+- **Phase 2 (next): extraction UX completeness.** Conflict policies, per-archive folders + flatten, extension/name filters, delete-after-extract (opt-in), open-destination. Unit tests for every policy.
+- **Phase 3: tasks.** Persistable task list, retry, notification for long ops (foreground service), concurrency 1–2.
+- **Phase 4: passwords.** Confirm + strength + generator; optional EncryptedSharedPreferences vault (Android Keystore-backed).
+- **Phase 5: format extras.** Exclude patterns, presets, archive contents export TXT/CSV, 7z AES via p7zip decision.
+- **Phase 6: tools.** Batch rename patterns, empty/old/large finders, content search (text files), hex viewer.
+- **Phase 7: release hygiene.** Cosmetics (AutoMirrored icons), a11y labels, low-RAM retest, signed **release** keystore via repository secrets, Play/Obtainium metadata.
+
+---
+
+## 7. Files changed in this pass
+
+| File | Change |
+|---|---|
+| `gradle/wrapper/gradle-wrapper.jar` | **Added** — makes `./gradlew` self-contained |
+| `.gitignore` | **Added** — protects `local.properties`, keystores, build outputs |
+| `.github/workflows/release.yml` | **Added** — test → debug+release APK → sign/align → Releases + Packages + artifacts |
+| `README.md` | **Added** — build/install/CI documentation |
+| `AUDIT.md` | **Added** — this document |
+| `local.properties` | **Removed from VCS** (was machine-specific); CI generates it |

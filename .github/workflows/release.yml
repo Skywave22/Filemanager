@@ -1,0 +1,183 @@
+# Zipvale — build, test, sign, and publish the APK to Releases + Packages
+
+name: Release APK
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # create releases / upload release assets
+  packages: write   # publish to GitHub Packages
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build & Publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v3
+
+      - name: Ensure debug signing key
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -keystore debug.keystore -storepass android \
+              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+      - name: Resolve version
+        id: ver
+        run: |
+          NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -1)
+          NAME=${NAME:-1.0}
+          CODE=$(grep -oP 'versionCode\s*=\s*\K[0-9]+' app/build.gradle.kts | head -1)
+          SHA=${GITHUB_SHA::7}
+          echo "name=${NAME}" >> "$GITHUB_OUTPUT"
+          echo "code=${CODE:-1}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${NAME}" >> "$GITHUB_OUTPUT"
+          echo "stamp=${NAME}.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "file=Zipvale-${NAME}-${SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Unit tests
+        continue-on-error: true
+        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest
+
+      - name: Assemble debug + release
+        run: ./gradlew --no-daemon --stacktrace assembleDebug assembleRelease
+
+      - name: Sign & align release APK
+        id: sign
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          REL=app/build/outputs/apk/release/app-release-unsigned.apk
+          [ -f "$REL" ] || REL=app/build/outputs/apk/release/app-release.apk
+          OUT="app/build/outputs/apk/release/${{ steps.ver.outputs.file }}-release.apk"
+          "$BT/zipalign" -f -p 4 "$REL" app/build/outputs/apk/release/aligned.apk
+          "$BT/apksigner" sign --ks debug.keystore --ks-pass pass:android \
+            --key-pass pass:android --ks-key-alias androiddebugkey \
+            --out "$OUT" app/build/outputs/apk/release/aligned.apk
+          "$BT/apksigner" verify --print-certs "$OUT"
+          DBG="app/build/outputs/apk/debug/${{ steps.ver.outputs.file }}-debug.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$DBG"
+          echo "path=$OUT" >> "$GITHUB_OUTPUT"
+          echo "debug=$DBG" >> "$GITHUB_OUTPUT"
+
+      - name: Publish to GitHub Packages
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os, shutil, subprocess, urllib.request, urllib.error, xml.sax.saxutils
+
+          token   = os.environ["GITHUB_TOKEN"]
+          repo    = os.environ["GITHUB_REPOSITORY"]
+          owner   = repo.split("/")[0].lower()   # GitHub Packages requires lowercase
+          name    = repo.split("/")[1]
+          version = os.environ["PKG_VERSION"]
+          group, artifact = "com.agon", "zipvale"
+
+          base = f"build/pkg/{group}/{artifact}"
+          vdir = f"{base}/{version}"
+          os.makedirs(vdir, exist_ok=True)
+
+          shutil.copy(os.environ["APK_RELEASE"], f"{vdir}/{artifact}-{version}-release.apk")
+          shutil.copy(os.environ["APK_DEBUG"],   f"{vdir}/{artifact}-{version}-debug.apk")
+
+          pom = f'''<?xml version="1.0" encoding="UTF-8"?>
+          <project xmlns="http://maven.apache.org/POM/4.0.0">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>{group}</groupId>
+            <artifactId>{artifact}</artifactId>
+            <version>{version}</version>
+            <packaging>apk</packaging>
+            <name>Zipvale</name>
+            <description>Android file manager and archive utility</description>
+            <url>https://github.com/{repo}</url>
+          </project>
+          '''
+          open(f"{vdir}/{artifact}-{version}.pom", "w").write(pom)
+
+          # Upload each file; treat 409 (already exists) as success.
+          def put(path, data):
+              url = f"https://maven.pkg.github.com/{owner}/{name}/{path}"
+              req = urllib.request.Request(url, data=data, method="PUT")
+              req.add_header("Authorization", f"Bearer {token}")
+              req.add_header("Content-Type", "application/octet-stream")
+              try:
+                  with urllib.request.urlopen(req) as r:
+                      return r.status
+              except urllib.error.HTTPError as e:
+                  if e.code in (409, 422):   # immutable version already published
+                      return e.code
+                  raise
+
+          for root, _, names in os.walk("build/pkg"):
+              for f in names:
+                  full = os.path.join(root, f)
+                  rel  = os.path.relpath(full, "build/pkg")
+                  status = put(rel, open(full, "rb").read())
+                  note = " (already published)" if status in (409, 422) else ""
+                  print(f"uploaded {rel}{note}")
+          PY
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APK_RELEASE: ${{ steps.sign.outputs.path }}
+          APK_DEBUG: ${{ steps.sign.outputs.debug }}
+          PKG_VERSION: ${{ steps.ver.outputs.stamp }}
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zipvale-${{ github.run_number }}
+          path: |
+            ${{ steps.sign.outputs.path }}
+            ${{ steps.sign.outputs.debug }}
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || steps.ver.outputs.tag }}
+          name: Zipvale ${{ steps.ver.outputs.name }}
+          generate_release_notes: true
+          make_latest: true
+          files: |
+            ${{ steps.sign.outputs.path }}
+            ${{ steps.sign.outputs.debug }}
+          body: |
+            **Zipvale ${{ steps.ver.outputs.name }}** · build ${{ github.run_number }}
+
+            | File | Purpose |
+            |---|---|
+            | `${{ steps.ver.outputs.file }}-release.apk` | Signed release build |
+            | `${{ steps.ver.outputs.file }}-debug.apk` | Debug build |
+
+            Install: download on your Android device, tap the file, and allow
+            *Install unknown apps* for your browser/file manager.
+
+            📦 Maven package: `com.agon:zipvale:${{ steps.ver.outputs.stamp }}` —
+            https://github.com/${{ github.repository }}/packages

@@ -1,0 +1,30 @@
+# Gradle
+.gradle/
+build/
+*/build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Local configuration — must never be committed (contains machine paths & secret policy)
+local.properties
+
+# Signing material
+*.jks
+*.keystore
+!debug.keystore
+keystore.properties
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+.vscode/
+
+# Logs
+*.log
+.kotlin/
