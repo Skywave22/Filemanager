@@ -12,6 +12,8 @@ import com.agon.app.data.*
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.*
+import com.agon.app.TaskService
+import java.util.UUID
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
@@ -36,6 +38,10 @@ class ValeModel(private val app: Application) : AndroidViewModel(app) {
     // Ask-on-conflict bridge: worker thread waits on the channel while the UI dialog is open.
     private var pendingConflict: Channel<Boolean>? = null
     var awaitingConflict by mutableStateOf<String?>(null); private set
+    // Task plumbing: the store mirrors progress; this id links the running job to its record.
+    private var activeTaskId: String? = null
+    @Volatile private var interrupted = false
+    val lastTaskError: String? get() = TaskStore.tasks.value.firstOrNull { it.id == activeTaskId }?.error
     var clipboard by mutableStateOf<FileClipboard?>(null); private set
     var snapshot by mutableStateOf(Snapshot(emptyList(), Volume())); private set
     var allAccess by mutableStateOf(lib.hasAccess()); private set
@@ -67,7 +73,12 @@ class ValeModel(private val app: Application) : AndroidViewModel(app) {
     private var importTarget: String? = null
     private var previewCleanup: Job? = null
 
-    init { initialize() }
+    init {
+        TaskStore.recoverInterrupted()
+        initialize()
+        // The foreground notification's Cancel action routes to the same cancel() path.
+        TaskService.onCancel = { cancel() }
+    }
     fun initialize() {
         loadError = null
         viewModelScope.launch {
@@ -308,6 +319,12 @@ class ValeModel(private val app: Application) : AndroidViewModel(app) {
         val editor = panel as? Panel.Editor
         cancelRequested = false; finalizing = false
         panel = null; busy = title; tick = Tick("", 0, 0)
+        val taskId = UUID.randomUUID().toString()
+        activeTaskId = taskId
+        interrupted = false
+        // Every failed task is retryable: the closure re-invokes this same runTask.
+        TaskStore.start(taskId, title, taskKind(title)) { runTask(title, update, retry, action, success) }
+        TaskService.start(app)
         viewModelScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
@@ -316,32 +333,42 @@ class ValeModel(private val app: Application) : AndroidViewModel(app) {
                     val work = Work({
                         context.ensureActive()
                         if (cancelRequested) throw CancellationException("Canceled")
-                    }, { tick = it })
+                        if (interrupted) throw CancellationException("Interrupted")
+                    }, { value -> tick = value; TaskStore.progress(taskId, value.done, value.total, value.detail) })
                     work.tick()
                     val data = action(work)
                     finalizing = true
                     data to if (update) lib.snapshot(prefs.recent) else null
                 }
                 result.second?.let { snapshot = it; searchIndex = null; videoIndex=null; storageVersion++ }
-                busy = null
+                busy = null; activeTaskId = null
+                TaskStore.finish(taskId, Task.Status.Succeeded)
+                TaskService.stop(app)
                 success(result.first)
             } catch (e: CancellationException) {
+                busy = null; activeTaskId = null
+                TaskStore.finish(taskId, if (interrupted) Task.Status.Interrupted else Task.Status.Canceled)
+                TaskService.stop(app)
                 if (update && viewModelScope.isActive) {
                     withContext(NonCancellable) {
                         val fresh = withContext(Dispatchers.IO) { runCatching { lib.snapshot(prefs.recent) }.getOrNull() }
                         if (fresh != null) { snapshot = fresh; searchIndex = null; videoIndex=null; storageVersion++ }
                     }
                 }
-                busy = null
-                if (editor!=null) panel=editor else message("Canceled")
+                if (editor!=null) panel=editor else message(if (interrupted) "Interrupted" else "Canceled")
             }
             catch (e: NeedsPassword) {
-                busy = null
+                busy = null; activeTaskId = null
+                TaskStore.finish(taskId, Task.Status.Failed, "Password required")
+                TaskService.stop(app)
                 if (retry == null) alert("Password required", e.message.orEmpty()) else panel = Panel.Password(e.message.orEmpty(), retry)
             } catch (e: Exception) {
-                busy = null
+                busy = null; activeTaskId = null
                 if (update) refreshStorage()
-                val msg = e.message.orEmpty().replace(app.filesDir.path, "Zipvale").replace(app.cacheDir.path, "Preview").take(300)
+                val friendly = e.message.orEmpty().replace(app.filesDir.path, "Zipvale").replace(app.cacheDir.path, "Preview").take(300)
+                TaskStore.finish(taskId, Task.Status.Failed, friendly.ifBlank { e.javaClass.simpleName })
+                TaskService.stop(app)
+                val msg = friendly
                 if (editor!=null) {
                     editor.error=msg.ifBlank { "Could not save this file. Your changes are still here." }; panel=editor
                 } else alert("Couldn’t finish", msg.ifBlank { "This file may be incomplete, damaged, or use an unsupported format." })
@@ -352,6 +379,38 @@ class ValeModel(private val app: Application) : AndroidViewModel(app) {
             }
         }
     }
+    /** Re-run a failed task from the Tasks screen. The retry lambda re-invokes the original action. */
+    fun retryTask(taskId: String) {
+        val task = TaskStore.tasks.value.firstOrNull { it.id == taskId } ?: return
+        if (busy != null) { message("Wait for the current task to finish"); return }
+        val again = task.retry ?: run { message("This task can't be retried automatically"); return }
+        TaskStore.remove(taskId)
+        again()
+    }
+
+
+    private fun taskKind(title: String) = when {
+        title.startsWith("Compress", true) || title.startsWith("Backing up", true) -> Task.Kind.Compress
+        title.startsWith("Extract", true) -> Task.Kind.Extract
+        title.startsWith("Convert", true) -> Task.Kind.Convert
+        title.startsWith("Copy", true) || title.startsWith("Pasting", true) -> Task.Kind.Copy
+        title.startsWith("Mov", true) -> Task.Kind.Move
+        title.startsWith("Delet", true) -> Task.Kind.Delete
+        title.startsWith("Checksum", true) || title.startsWith("Calculat", true) -> Task.Kind.Hash
+        title.startsWith("Analy", true) || title.startsWith("Find", true) || title.startsWith("Refres", true) -> Task.Kind.Scan
+        title.startsWith("Repair", true) || title.startsWith("Recover", true) -> Task.Kind.Repair
+        title.startsWith("Import", true) || title.startsWith("Opening", true) || title.startsWith("Preparing", true) || title.startsWith("Linking", true) -> Task.Kind.Import
+        title.startsWith("Export", true) || title.startsWith("Saving", true) -> Task.Kind.Export
+        else -> Task.Kind.Other
+    }
+
+    /** Called by MainActivity when the system asks us to stop (e.g. removing the app from recents). */
+    fun onTrimMemory() { if (busy != null) { interrupted = true; cancelRequested = true } }
+
+    fun clearFinishedTasks() = TaskStore.clearFinished()
+
+    fun removeTask(id: String) = TaskStore.remove(id)
+
     fun refresh() = runTask("Refreshing files", true, action = { Unit }) { message("Files refreshed") }
     private fun touched(paths: List<String>) = (paths + prefs.recent).distinct().take(160)
     private fun rememberPhone(node: Node) {

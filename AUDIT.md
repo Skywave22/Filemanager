@@ -68,7 +68,7 @@
 | Extract each archive into own folder / flatten / extension filter | ✅ **Phase 2** — batch extraction already made per-archive folders; flatten + extension/pattern filters added |
 | Delete archive after success | ✅ **Phase 2** — opt-in, only on a clean extraction (no skips) |
 | Password: confirmation, strength meter, generator, vault | ❌ (create+extract works; no vault by design for now) |
-| Task queue/tasks tab: retry, concurrency, notifications | ◐ Single foreground task, cancel works, no persistent notification, no Tasks tab |
+| Task queue/tasks tab: retry, concurrency, notifications | ✅ **Phase 3** — Tasks tab, live progress, retry, foreground-service notification, interrupt recovery |
 | 7Z encryption | ❌ (libarchive build cannot AES-7z; zip4j only does ZIP) |
 | RAR creation | ❌ not legally/technically supported — correct decision |
 | Compression presets, memory/thread limits, exclude patterns, merge archives | ❌ |
@@ -128,7 +128,14 @@
   - Extraction defaults persisted in `Preferences` (conflict, flatten, newFolder, deleteAfter)
   - New Settings → **Extraction** section; extraction panel rebuilt with policy picker
   - 3 new unit tests: conflict policies, filters/wildcards, journal rollback
-- **Phase 3: tasks.** Persistable task list, retry, notification for long ops (foreground service), concurrency 1–2.
+- **Phase 3 (done): tasks.** ✅
+  - `TaskStore` — observable, history-capped (60) registry with honest statuses: Running / Succeeded / Failed / Canceled / Interrupted
+  - **Tasks tab** (replaces former Activity tab): running card with determinate/indeterminate progress + cancel; history rows with kind icon, relative time, size
+  - **Retry** re-runs the exact original action; error text shown inline
+  - **Foreground service** (`TaskService`, type `dataSync`) mirrors progress into a notification with a working Cancel button; auto-stops when idle
+  - **Interruption recovery**: on process start anything left Running becomes Interrupted (never silently "resumed")
+  - Serial by design: one heavy task at a time (prevents storage contention on low-end devices); queueing is UI-level via busy guard
+  - 5 new unit tests for store transitions
 - **Phase 4: passwords.** Confirm + strength + generator; optional EncryptedSharedPreferences vault (Android Keystore-backed).
 - **Phase 5: format extras.** Exclude patterns, presets, archive contents export TXT/CSV, 7z AES via p7zip decision.
 - **Phase 6: tools.** Batch rename patterns, empty/old/large finders, content search (text files), hex viewer.
@@ -155,4 +162,12 @@
 | `ui/screens/Panels.kt` | Rebuilt extraction sheet (policy picker, filters, flatten, delete-after) + Ask dialog |
 | `ui/screens/SettingsScreen.kt` | New **Extraction** settings group |
 | `app/build.gradle.kts` | Tests pinned to UTF-8 (correct on any host locale) |
-| `app/src/test/.../ArchiveEngineTest.kt` | +3 tests (17 total) |
+| `app/src/test/.../ArchiveEngineTest.kt` | +3 tests |
+| `data/Tasks.kt` | **New** — Task model + TaskStore (StateFlow registry) |
+| `TaskService.kt` | **New** — foreground progress notification + cancel bridge |
+| `ui/screens/TasksScreen.kt` | **New** — Tasks tab UI |
+| `AndroidManifest.xml` | FGS + POST_NOTIFICATIONS permissions, service entry |
+| `viewmodel/ValeModel.kt` | `runTask` instrumented; retry, interrupt, task helpers |
+| `ui/components/Common.kt` | Tab 3 renamed Activity → Tasks |
+| `MainActivity.kt` | Renders TasksScreen, trim-memory interrupt signal |
+| `app/src/test/.../TasksTest.kt` | **New** — 5 store tests (22 total) |

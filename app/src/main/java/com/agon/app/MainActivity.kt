@@ -63,6 +63,11 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         model.refreshStorage()
     }
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // The OS is reclaiming the process: flag running work as interrupted, not silently "canceled".
+        if (level >= TRIM_MEMORY_RUNNING_LOW) model.onTrimMemory()
+    }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         receive(intent)
@@ -215,7 +220,7 @@ private fun Zipvale(vm: ValeModel) {
                                 is Page.Picker -> PickerScreen(vm, p)
                                 is Page.Contents -> ArchiveScreen(vm, p)
                                 is Page.Viewer -> PreviewScreen(vm, p)
-                                is Page.Activity -> ActivityScreen(vm)
+                                is Page.Activity -> TasksScreen(vm)
                                 is Page.Settings -> SettingsScreen(vm)
                                 is Page.Packages -> PackagesScreen(vm)
                                 is Page.Notice -> NoticeScreen(vm, p)

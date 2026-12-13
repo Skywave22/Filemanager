@@ -40,7 +40,8 @@ Install: download the APK on Android, open it, allow *Install unknown apps*.
 **Files**
 - Private Zipvale library + full internal storage + any linked folder (SD card, USB OTG, cloud document providers)
 - Copy, move, rename, delete, batch select, batch compress/extract
-- Search with type, size, and age filters; Starred, Recent, Activity history
+- Search with type, size, and age filters; Starred, Recent
+- **Tasks tab** — live progress, cancel, retry, and a foreground notification for long operations
 - Built-in editor for text files, image zoom viewer, audio/video player with queue + mini-player
 - Storage analysis by category
 

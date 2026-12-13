@@ -46,7 +46,7 @@ sealed class Page(val tab: Int = -1) {
         var dir by mutableStateOf("")
     }
     class Viewer(val file: File, val memory: ByteArray? = null) : Page()
-    class Activity : Page(3)
+    class Activity : Page(3)   // rendered as the Tasks tab (title kept for saved state)
     class Tools : Page(4)
     class Analysis(val breakdown: Map<Kind, Pair<Int, Long>>,val withDevice: Boolean) : Page()
     class Duplicates(val groups: List<List<Node>>) : Page()

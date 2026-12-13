@@ -69,7 +69,7 @@ fun ValeNavigation(current: Int, select: (Int) -> Unit) {
         Column(Modifier.navigationBarsPadding()) {
             HorizontalDivider(color=colors.outlineVariant,thickness=.7.dp)
             Row(Modifier.fillMaxWidth().heightIn(min=72.dp).padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically) {
-                val names = listOf("Home", "Files", "Starred", "Activity", "Tools")
+                val names = listOf("Home", "Files", "Starred", "Tasks", "Tools")
                 listOf(0,1,4,2,3).forEach { i ->
                     val active = i == current
                     val tint by animateColorAsState(if(active) colors.primary else colors.onSurfaceVariant,label="Tab color")
